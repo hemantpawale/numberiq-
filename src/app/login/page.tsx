@@ -161,13 +161,13 @@ export default function LoginPage() {
                       Full Name
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-3" />
+                      <User className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <Input
                         required
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Aarav Sharma"
-                        className="pl-9"
+                        className="pl-10 sm:pl-10"
                       />
                     </div>
                   </div>
@@ -176,12 +176,12 @@ export default function LoginPage() {
                       Agency / Organization Name (optional)
                     </label>
                     <div className="relative">
-                      <Building2 className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-3" />
+                      <Building2 className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <Input
                         value={agencyName}
                         onChange={(e) => setAgencyName(e.target.value)}
                         placeholder="Leave blank to join default workspace"
-                        className="pl-9"
+                        className="pl-10 sm:pl-10"
                       />
                     </div>
                   </div>
@@ -193,7 +193,7 @@ export default function LoginPage() {
                   Email Address
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-3" />
+                  <Mail className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <Input
                     required
                     type="email"
@@ -201,7 +201,7 @@ export default function LoginPage() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@company.com"
-                    className="pl-9"
+                    className="pl-10 sm:pl-10"
                   />
                 </div>
               </div>
@@ -211,7 +211,7 @@ export default function LoginPage() {
                   Password
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-3" />
+                  <Lock className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <Input
                     required
                     type={showPass ? "text" : "password"}
@@ -219,12 +219,12 @@ export default function LoginPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={tab === "login" ? "Enter your password" : "Minimum 8 characters"}
-                    className="pl-9 pr-10"
+                    className="pl-10 sm:pl-10 pr-10 sm:pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass((v) => !v)}
-                    className="absolute right-3 top-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     aria-label={showPass ? "Hide password" : "Show password"}
                   >
                     {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
