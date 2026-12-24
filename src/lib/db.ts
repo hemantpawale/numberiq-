@@ -493,7 +493,7 @@ function seedDefaults(db: DatabaseSync) {
 
   // Seed default headquarters agency
   const existingAgency = db.prepare("SELECT id FROM agencies LIMIT 1").get() as { id: string } | undefined;
-  let primaryAgencyId = existingAgency?.id || "agency_primary";
+  const primaryAgencyId = existingAgency?.id || "agency_primary";
   if (!existingAgency) {
     db.prepare(`
       INSERT INTO agencies (id, name, code, contact_email, status, daily_request_limit, monthly_request_limit, notes, created_at, updated_at)

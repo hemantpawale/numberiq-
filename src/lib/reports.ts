@@ -297,7 +297,7 @@ export async function generateOriginalFormatExcelReport(params: {
   // Detect header columns in row 1 (case-insensitive)
   let mobileColIdx = -1;
   let operatorColIdx = -1;
-  let circleStateCityCols: number[] = [];
+  const circleStateCityCols: number[] = [];
 
   const headerRow = ws.getRow(1);
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
