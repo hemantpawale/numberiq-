@@ -29,8 +29,8 @@ export async function GET() {
   const rows = isSuperAdmin(auth.user.role)
     ? db.prepare("SELECT * FROM generated_reports ORDER BY created_at DESC LIMIT 100").all()
     : db
-        .prepare("SELECT * FROM generated_reports WHERE agency_id = ? ORDER BY created_at DESC LIMIT 100")
-        .all(auth.user.agencyId || "__none__");
+        .prepare("SELECT * FROM generated_reports WHERE created_by_id = ? ORDER BY created_at DESC LIMIT 100")
+        .all(auth.user.id);
 
   return NextResponse.json({ reports: rows });
 }
@@ -74,8 +74,8 @@ export async function POST(req: Request) {
     const where: string[] = [];
     const params: string[] = [];
     if (!isSuperAdmin(auth.user.role)) {
-      where.push("r.agency_id = ?");
-      params.push(auth.user.agencyId || "__none__");
+      where.push("r.user_id = ?");
+      params.push(auth.user.id);
     }
     if (d.reportType === "FAILED_LOOKUPS") {
       where.push("r.status = 'FAILED'");

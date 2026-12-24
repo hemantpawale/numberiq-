@@ -25,8 +25,8 @@ export async function GET(req: Request) {
   const params: (string | number)[] = [];
 
   if (!isSuperAdmin(auth.user.role)) {
-    where.push("r.agency_id = ?");
-    params.push(auth.user.agencyId || "__none__");
+    where.push("r.user_id = ?");
+    params.push(auth.user.id);
   }
   if (search) {
     where.push("(r.normalized_number LIKE ? OR r.original_input LIKE ? OR r.request_ref LIKE ? OR r.customer_name LIKE ? OR r.customer_ref LIKE ?)");
@@ -131,8 +131,8 @@ export async function DELETE(req: Request) {
     db.prepare(`DELETE FROM verification_requests WHERE id IN (${placeholders})`).run(...ids);
   } else {
     db.prepare(
-      `DELETE FROM verification_requests WHERE id IN (${placeholders}) AND agency_id = ?`
-    ).run(...ids, auth.user.agencyId || "__none__");
+      `DELETE FROM verification_requests WHERE id IN (${placeholders}) AND user_id = ?`
+    ).run(...ids, auth.user.id);
   }
 
   writeAuditLog({

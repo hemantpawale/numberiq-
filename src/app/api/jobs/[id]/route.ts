@@ -20,7 +20,7 @@ export async function GET(
   if (!job) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
-  if (!isSuperAdmin(auth.user.role) && job.agency_id !== auth.user.agencyId) {
+  if (!isSuperAdmin(auth.user.role) && job.created_by_id !== auth.user.id) {
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
@@ -76,7 +76,7 @@ export async function PATCH(
   if (!job) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
-  if (!isSuperAdmin(auth.user.role) && job.agency_id !== auth.user.agencyId) {
+  if (!isSuperAdmin(auth.user.role) && job.created_by_id !== auth.user.id) {
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 

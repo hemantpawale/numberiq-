@@ -18,8 +18,9 @@ import { useAuth, useToast } from "@/components/providers";
 import { PERMISSIONS } from "@/lib/rbac";
 
 export default function HistoryPage() {
-  const { hasPerm } = useAuth();
+  const { user, hasPerm } = useAuth();
   const { toast } = useToast();
+  const isSuper = user?.role === "SUPER_ADMIN";
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
@@ -188,6 +189,7 @@ export default function HistoryPage() {
                       />
                     </th>
                     <th className="px-4 py-3 font-medium">Reference</th>
+                    {isSuper && <th className="px-4 py-3 font-medium">User</th>}
                     <th className="px-4 py-3 font-medium">Mobile Number</th>
                     <th className="px-4 py-3 font-medium">Operator</th>
                     <th className="px-4 py-3 font-medium">Circle</th>
@@ -217,6 +219,11 @@ export default function HistoryPage() {
                         <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)] whitespace-nowrap">
                           {String(r.request_ref)}
                         </td>
+                        {isSuper && (
+                          <td className="px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap">
+                            {String(r.user_name || "System")}
+                          </td>
+                        )}
                         <td className="px-4 py-2.5 font-mono text-xs font-medium text-[var(--text-primary)] whitespace-nowrap">
                           {r.normalized_number ? formatIndianDisplay(String(r.normalized_number)) : String(r.original_input)}
                         </td>

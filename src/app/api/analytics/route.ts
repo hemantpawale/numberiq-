@@ -9,15 +9,18 @@ export async function GET() {
 
   const db = getDb();
   const scopeAll = isSuperAdmin(auth.user.role);
-  const where = scopeAll ? "WHERE 1=1" : "WHERE agency_id = ?";
-  const params = scopeAll ? [] : [auth.user.agencyId || "__none__"];
+  const resWhere = scopeAll
+    ? "WHERE 1=1"
+    : "WHERE request_id IN (SELECT id FROM verification_requests WHERE user_id = ?)";
+  const reqWhere = scopeAll ? "WHERE 1=1" : "WHERE user_id = ?";
+  const params = scopeAll ? [] : [auth.user.id];
 
   const operators = db
     .prepare(`
       SELECT normalized_operator as operator, COUNT(*) as count,
              ROUND(AVG(processing_ms)) as avg_ms
       FROM verification_results
-      ${where} AND status = 'SUCCESS'
+      ${resWhere} AND status = 'SUCCESS'
       GROUP BY normalized_operator
       ORDER BY count DESC
     `)
@@ -27,7 +30,7 @@ export async function GET() {
     .prepare(`
       SELECT telecom_circle as circle, COUNT(*) as count
       FROM verification_results
-      ${where} AND status = 'SUCCESS' AND telecom_circle != 'Not Available'
+      ${resWhere} AND status = 'SUCCESS' AND telecom_circle != 'Not Available'
       GROUP BY telecom_circle
       ORDER BY count DESC
       LIMIT 15
@@ -39,7 +42,7 @@ export async function GET() {
       SELECT COALESCE(raw_operator, 'Unknown') as raw_operator,
              normalized_operator, COUNT(*) as count
       FROM verification_results
-      ${where} AND status = 'SUCCESS'
+      ${resWhere} AND status = 'SUCCESS'
       GROUP BY raw_operator, normalized_operator
       ORDER BY count DESC
       LIMIT 20
@@ -50,7 +53,7 @@ export async function GET() {
     .prepare(`
       SELECT lookup_mode as mode, COUNT(*) as count
       FROM verification_requests
-      ${where}
+      ${reqWhere}
       GROUP BY lookup_mode
     `)
     .all(...params);
@@ -59,7 +62,7 @@ export async function GET() {
     .prepare(`
       SELECT status, COUNT(*) as count
       FROM verification_requests
-      ${where}
+      ${reqWhere}
       GROUP BY status
     `)
     .all(...params);

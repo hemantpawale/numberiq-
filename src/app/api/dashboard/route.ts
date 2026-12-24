@@ -10,9 +10,13 @@ export async function GET() {
 
   const db = getDb();
   const scopeAll = isSuperAdmin(auth.user.role);
-  const agencyFilter = scopeAll ? "" : "WHERE agency_id = ?";
-  const agencyAnd = scopeAll ? "WHERE 1=1" : "WHERE agency_id = ?";
-  const params = scopeAll ? [] : [auth.user.agencyId || "__none__"];
+  const userFilter = scopeAll ? "" : "WHERE user_id = ?";
+  const userAnd = scopeAll ? "WHERE 1=1" : "WHERE user_id = ?";
+  const jobFilter = scopeAll ? "" : "WHERE created_by_id = ?";
+  const resAnd = scopeAll
+    ? "WHERE 1=1"
+    : "WHERE request_id IN (SELECT id FROM verification_requests WHERE user_id = ?)";
+  const params = scopeAll ? [] : [auth.user.id];
 
   const todayPrefix = nowIso().slice(0, 10);
 
@@ -26,7 +30,7 @@ export async function GET() {
         SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) as pending_count,
         SUM(CASE WHEN is_cached = 1 THEN 1 ELSE 0 END) as cached_count
       FROM verification_requests
-      ${agencyFilter}
+      ${userFilter}
     `)
     .get(...params) as Record<string, number | null>;
 
@@ -37,7 +41,7 @@ export async function GET() {
         COALESCE(SUM(duplicate_records), 0) as total_duplicates,
         SUM(CASE WHEN status IN ('PROCESSING', 'QUEUED') THEN 1 ELSE 0 END) as active_jobs
       FROM verification_jobs
-      ${agencyFilter}
+      ${jobFilter}
     `)
     .get(...params) as Record<string, number | null>;
 
@@ -45,7 +49,7 @@ export async function GET() {
     db
       .prepare(`
         SELECT COUNT(*) as c FROM api_usage_logs
-        ${agencyAnd} AND created_at LIKE ? AND is_cached = 0
+        ${userAnd} AND created_at LIKE ? AND is_cached = 0
       `)
       .get(...params, `${todayPrefix}%`) as { c: number }
   ).c;
@@ -55,7 +59,7 @@ export async function GET() {
     .prepare(`
       SELECT normalized_operator as name, COUNT(*) as value
       FROM verification_results
-      ${agencyAnd} AND status = 'SUCCESS'
+      ${resAnd} AND status = 'SUCCESS'
       GROUP BY normalized_operator
       ORDER BY value DESC
     `)
@@ -66,7 +70,7 @@ export async function GET() {
     .prepare(`
       SELECT telecom_circle as name, COUNT(*) as value
       FROM verification_results
-      ${agencyAnd} AND status = 'SUCCESS' AND telecom_circle != 'Not Available'
+      ${resAnd} AND status = 'SUCCESS' AND telecom_circle != 'Not Available'
       GROUP BY telecom_circle
       ORDER BY value DESC
       LIMIT 8
@@ -87,7 +91,7 @@ export async function GET() {
           SUM(CASE WHEN status IN ('FAILED', 'INVALID') THEN 1 ELSE 0 END) as f,
           SUM(CASE WHEN is_cached = 1 THEN 1 ELSE 0 END) as c
         FROM verification_requests
-        ${agencyAnd} AND created_at LIKE ?
+        ${userAnd} AND created_at LIKE ?
       `)
       .get(...params, `${isoDay}%`) as { s: number | null; f: number | null; c: number | null };
     dailyTrend.push({
@@ -108,7 +112,7 @@ export async function GET() {
         res.normalized_operator, res.telecom_circle
       FROM verification_requests r
       LEFT JOIN verification_results res ON res.request_id = r.id
-      ${scopeAll ? "" : "WHERE r.agency_id = ?"}
+      ${scopeAll ? "" : "WHERE r.user_id = ?"}
       ORDER BY r.created_at DESC
       LIMIT 8
     `)
@@ -120,7 +124,7 @@ export async function GET() {
       SELECT id, job_code, name, status, lookup_mode, total_records, processed_records,
              success_records, failed_records, invalid_records, duplicate_records, created_at
       FROM verification_jobs
-      ${agencyFilter}
+      ${jobFilter}
       ORDER BY created_at DESC
       LIMIT 5
     `)

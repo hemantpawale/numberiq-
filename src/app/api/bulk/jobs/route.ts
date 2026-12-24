@@ -90,8 +90,8 @@ export async function GET() {
   const rows = scopeAll
     ? db.prepare("SELECT * FROM verification_jobs ORDER BY created_at DESC LIMIT 100").all()
     : db
-        .prepare("SELECT * FROM verification_jobs WHERE agency_id = ? ORDER BY created_at DESC LIMIT 100")
-        .all(auth.user.agencyId || "__none__");
+        .prepare("SELECT * FROM verification_jobs WHERE created_by_id = ? ORDER BY created_at DESC LIMIT 100")
+        .all(auth.user.id);
 
   return NextResponse.json({ jobs: rows });
 }

@@ -26,8 +26,8 @@ export async function GET(req: Request) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (!isSuperAdmin(auth.user.role)) {
-    where.push("agency_id = ?");
-    params.push(auth.user.agencyId || "__none__");
+    where.push("created_by_id = ?");
+    params.push(auth.user.id);
   }
   if (search) {
     where.push("(normalized_number LIKE ? OR full_name LIKE ? OR customer_ref LIKE ? OR tags_json LIKE ?)");
@@ -134,7 +134,7 @@ export async function DELETE(req: Request) {
   if (isSuperAdmin(auth.user.role)) {
     db.prepare("DELETE FROM contacts WHERE id = ?").run(id);
   } else {
-    db.prepare("DELETE FROM contacts WHERE id = ? AND agency_id = ?").run(id, auth.user.agencyId || "__none__");
+    db.prepare("DELETE FROM contacts WHERE id = ? AND created_by_id = ?").run(id, auth.user.id);
   }
   return NextResponse.json({ ok: true });
 }

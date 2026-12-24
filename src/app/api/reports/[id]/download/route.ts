@@ -21,7 +21,7 @@ export async function GET(
   if (!report) {
     return NextResponse.json({ error: "Report not found" }, { status: 404 });
   }
-  if (!isSuperAdmin(auth.user.role) && report.agency_id !== auth.user.agencyId) {
+  if (!isSuperAdmin(auth.user.role) && report.created_by_id !== auth.user.id) {
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
