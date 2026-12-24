@@ -1,0 +1,637 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  LOCKED
+}
+
+enum RoleName {
+  SUPER_ADMIN
+  AGENCY_ADMIN
+  MANAGER
+  EMPLOYEE
+  VIEWER
+}
+
+enum AgencyStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum ApiVersion {
+  V1
+  V4
+}
+
+enum LookupMode {
+  DEMO
+  LIVE
+}
+
+enum LookupStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  INVALID
+  DUPLICATE
+  CACHED
+  UNKNOWN
+}
+
+enum JobStatus {
+  DRAFT
+  QUEUED
+  PROCESSING
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+}
+
+enum AutomationSchedule {
+  DAILY
+  WEEKLY
+  MONTHLY
+  MANUAL
+  ON_UPLOAD
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  passwordHash        String
+  fullName            String
+  phone               String?
+  status              UserStatus @default(ACTIVE)
+  emailVerified       Boolean   @default(false)
+  twoFactorEnabled    Boolean   @default(false)
+  twoFactorSecretEnc  String?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  lastLoginIp         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  userRoles            UserRole[]
+  agencyMembers        AgencyMember[]
+  sessions             Session[]
+  verificationRequests VerificationRequest[]
+  verificationJobs     VerificationJob[]
+  uploadedFiles        UploadedFile[]
+  generatedReports     GeneratedReport[]
+  apiUsageLogs         ApiUsageLog[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  createdRules         AutomationRule[]
+  contacts             Contact[]
+
+  @@index([email])
+  @@index([status])
+}
+
+model Role {
+  id          String     @id @default(cuid())
+  name        RoleName   @unique
+  label       String
+  description String?
+  isSystem    Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  userRoles   UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  label       String
+  module      String
+  description String?
+  createdAt   DateTime         @default(now())
+
+  roles       RolePermission[]
+
+  @@index([module])
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime   @default(now())
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model Agency {
+  id                 String       @id @default(cuid())
+  name               String
+  code               String       @unique
+  contactEmail       String?
+  contactPhone       String?
+  status             AgencyStatus @default(ACTIVE)
+  dailyRequestLimit  Int          @default(5000)
+  monthlyRequestLimit Int         @default(100000)
+  notes              String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  members              AgencyMember[]
+  contacts             Contact[]
+  contactGroups        ContactGroup[]
+  contactTags          ContactTag[]
+  verificationRequests VerificationRequest[]
+  verificationResults  VerificationResult[]
+  verificationJobs     VerificationJob[]
+  uploadedFiles        UploadedFile[]
+  generatedReports     GeneratedReport[]
+  apiUsageLogs         ApiUsageLog[]
+  automationRules      AutomationRule[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+
+  @@index([code])
+  @@index([status])
+}
+
+model AgencyMember {
+  id        String   @id @default(cuid())
+  agencyId  String
+  userId    String
+  role      RoleName @default(EMPLOYEE)
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency    Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([agencyId, userId])
+  @@index([userId])
+}
+
+model ContactGroup {
+  id          String    @id @default(cuid())
+  agencyId    String?
+  name        String
+  description String?
+  color       String    @default("#2563EB")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  agency      Agency?   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  contacts    Contact[]
+
+  @@unique([agencyId, name])
+}
+
+model ContactTag {
+  id        String              @id @default(cuid())
+  agencyId  String?
+  name      String
+  color     String              @default("#64748B")
+  createdAt DateTime            @default(now())
+
+  agency    Agency?             @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  contacts  ContactTagOnContact[]
+
+  @@unique([agencyId, name])
+}
+
+model Contact {
+  id                  String                @id @default(cuid())
+  agencyId            String?
+  groupId             String?
+  createdById         String?
+  customerRef         String?
+  fullName            String?
+  originalNumber      String
+  normalizedNumber    String
+  countryCode         String                @default("+91")
+  currentOperator     String?
+  rawOperator         String?
+  telecomCircle       String?
+  mnpStatus           String                @default("Not Available")
+  formatValid         Boolean               @default(false)
+  lastVerificationStatus LookupStatus       @default(PENDING)
+  lastVerifiedAt      DateTime?
+  lastProvider        String?
+  notes               String?
+  customFieldsJson    Json?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  agency              Agency?               @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  group               ContactGroup?         @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  createdBy           User?                 @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  tags                ContactTagOnContact[]
+
+  @@unique([agencyId, normalizedNumber])
+  @@index([normalizedNumber])
+  @@index([currentOperator])
+  @@index([telecomCircle])
+  @@index([lastVerifiedAt])
+}
+
+model ContactTagOnContact {
+  contactId String
+  tagId     String
+
+  contact   Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag       ContactTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, tagId])
+}
+
+model ProviderConfiguration {
+  id                  String     @id @default(cuid())
+  providerName        String     @unique @default("datayuge")
+  apiType             String     @default("OPERATOR_LOOKUP")
+  apiVersion          ApiVersion @default(V4)
+  baseUrl             String     @default("https://api.datayuge.com")
+  apiPath             String?
+  apiKeyEncrypted     String?
+  apiKeyLast4         String?
+  httpMethod          String     @default("GET")
+  timeoutMs           Int        @default(30000)
+  maxConcurrency      Int        @default(5)
+  rateLimitPerMinute  Int        @default(120)
+  maxDailyRequests    Int        @default(10000)
+  maxMonthlyRequests  Int        @default(250000)
+  retryLimit          Int        @default(3)
+  cacheDurationHours  Int        @default(168)
+  estimatedCostPerReq Float      @default(0)
+  currency            String     @default("INR")
+  isEnabled           Boolean    @default(false)
+  demoMode            Boolean    @default(true)
+  lastHealthStatus    String     @default("NOT_CONFIGURED")
+  lastHealthMessage   String?
+  lastHealthCheckAt   DateTime?
+  updatedByUserId     String?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+}
+
+model VerificationRequest {
+  id               String             @id @default(cuid())
+  requestRef       String             @unique
+  agencyId         String?
+  userId           String?
+  jobId            String?
+  originalInput    String
+  normalizedNumber String?
+  countryCode      String             @default("+91")
+  formatValid      Boolean
+  validationError  String?
+  lookupMode       LookupMode         @default(DEMO)
+  verificationType String             @default("OPERATOR_LOOKUP")
+  providerName     String             @default("datayuge")
+  apiVersion       ApiVersion         @default(V4)
+  forceRefresh     Boolean            @default(false)
+  status           LookupStatus       @default(PENDING)
+  isCached         Boolean            @default(false)
+  processingMs     Int?
+  errorReason      String?
+  createdAt        DateTime           @default(now())
+
+  agency           Agency?            @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  user             User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  job              VerificationJob?   @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  result           VerificationResult?
+
+  @@index([agencyId])
+  @@index([userId])
+  @@index([normalizedNumber])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model VerificationResult {
+  id               String              @id @default(cuid())
+  requestId        String              @unique
+  agencyId         String?
+  normalizedNumber String
+  originalNumber   String
+  rawOperator      String?
+  normalizedOperator String            @default("Unknown")
+  telecomCircle    String              @default("Not Available")
+  mnpStatus        String              @default("Not Available")
+  country          String              @default("India (+91)")
+  formatValid      Boolean             @default(true)
+  status           LookupStatus        @default(SUCCESS)
+  lookupMode       LookupMode          @default(DEMO)
+  providerName     String              @default("datayuge")
+  apiVersion       ApiVersion          @default(V4)
+  rawResponseJson  Json?
+  errorReason      String?
+  isCached         Boolean             @default(false)
+  freshUntil       DateTime?
+  processingMs     Int                 @default(0)
+  verifiedAt       DateTime            @default(now())
+
+  request          VerificationRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  agency           Agency?             @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+
+  @@index([normalizedNumber])
+  @@index([agencyId])
+  @@index([normalizedOperator])
+  @@index([telecomCircle])
+  @@index([verifiedAt])
+  @@index([freshUntil])
+}
+
+model UploadedFile {
+  id            String            @id @default(cuid())
+  agencyId      String?
+  uploadedById  String?
+  originalName  String
+  storedName    String
+  mimeType      String
+  sizeBytes     Int
+  fileHash      String
+  sheetNames    Json?
+  detectedColumns Json?
+  totalRows     Int               @default(0)
+  storagePath   String
+  createdAt     DateTime          @default(now())
+
+  agency        Agency?           @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  uploadedBy    User?             @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  jobs          VerificationJob[]
+
+  @@index([agencyId])
+  @@index([fileHash])
+}
+
+model VerificationJob {
+  id                String                @id @default(cuid())
+  jobCode           String                @unique
+  name              String
+  agencyId          String?
+  createdById       String?
+  uploadedFileId    String?
+  sourceType        String                @default("UPLOAD")
+  status            JobStatus             @default(DRAFT)
+  lookupMode        LookupMode            @default(DEMO)
+  approvedBudget    Int                   @default(0)
+  totalRecords      Int                   @default(0)
+  validRecords      Int                   @default(0)
+  invalidRecords    Int                   @default(0)
+  duplicateRecords  Int                   @default(0)
+  emptyRecords      Int                   @default(0)
+  cachedRecords     Int                   @default(0)
+  uniqueToLookup    Int                   @default(0)
+  processedRecords  Int                   @default(0)
+  successRecords    Int                   @default(0)
+  failedRecords     Int                   @default(0)
+  pendingRecords    Int                   @default(0)
+  columnMappingJson Json?
+  concurrency       Int                   @default(5)
+  retryLimit        Int                   @default(3)
+  forceRefresh      Boolean               @default(false)
+  startedAt         DateTime?
+  pausedAt          DateTime?
+  completedAt       DateTime?
+  errorSummary      String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  agency            Agency?               @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  createdBy         User?                 @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  uploadedFile      UploadedFile?         @relation(fields: [uploadedFileId], references: [id], onDelete: SetNull)
+  items             VerificationJobItem[]
+  requests          VerificationRequest[]
+  reports           GeneratedReport[]
+
+  @@index([agencyId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model VerificationJobItem {
+  id                 String          @id @default(cuid())
+  jobId              String
+  rowNumber          Int
+  customerRef        String?
+  customerName       String?
+  originalNumber     String
+  normalizedNumber   String?
+  originalDataJson   Json?
+  formatValid        Boolean         @default(false)
+  isDuplicate        Boolean         @default(false)
+  isEmpty            Boolean         @default(false)
+  isCached           Boolean         @default(false)
+  status             LookupStatus    @default(PENDING)
+  rawOperator        String?
+  normalizedOperator String?
+  telecomCircle      String?
+  mnpStatus          String          @default("Not Available")
+  providerName       String?
+  lookupMode         LookupMode      @default(DEMO)
+  errorReason        String?
+  attempts           Int             @default(0)
+  processingMs       Int?
+  verifiedAt         DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  job                VerificationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, status])
+  @@index([normalizedNumber])
+}
+
+model GeneratedReport {
+  id           String           @id @default(cuid())
+  reportCode   String           @unique
+  agencyId     String?
+  createdById  String?
+  jobId        String?
+  name         String
+  reportType   String
+  format       String
+  filtersJson  Json?
+  rowCount     Int              @default(0)
+  sizeBytes    Int              @default(0)
+  storagePath  String
+  createdAt    DateTime         @default(now())
+
+  agency       Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  createdBy    User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  job          VerificationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([agencyId])
+  @@index([createdAt])
+}
+
+model ApiUsageLog {
+  id               String     @id @default(cuid())
+  agencyId         String?
+  userId           String?
+  jobId            String?
+  requestRef       String?
+  providerName     String     @default("datayuge")
+  apiVersion       ApiVersion @default(V4)
+  lookupMode       LookupMode @default(DEMO)
+  httpStatus       Int?
+  durationMs       Int        @default(0)
+  success          Boolean    @default(false)
+  isCached         Boolean    @default(false)
+  isDuplicateSaved Boolean    @default(false)
+  billableEstimate Boolean    @default(false)
+  estimatedCost    Float      @default(0)
+  errorCode        String?
+  errorMessage     String?
+  createdAt        DateTime   @default(now())
+
+  agency           Agency?    @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  user             User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([agencyId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([lookupMode])
+}
+
+model AutomationRule {
+  id              String             @id @default(cuid())
+  agencyId        String?
+  createdById     String?
+  name            String
+  description     String?
+  ruleType        String
+  schedule        AutomationSchedule @default(DAILY)
+  cronExpression  String?
+  budgetLimit     Int                @default(1000)
+  isEnabled       Boolean            @default(true)
+  configJson      Json?
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  agency          Agency?            @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  createdBy       User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  runs            AutomationRun[]
+
+  @@index([agencyId])
+  @@index([isEnabled])
+}
+
+model AutomationRun {
+  id            String         @id @default(cuid())
+  ruleId        String
+  status        String         @default("RUNNING")
+  processed     Int            @default(0)
+  succeeded     Int            @default(0)
+  failed        Int            @default(0)
+  summary       String?
+  startedAt     DateTime       @default(now())
+  completedAt   DateTime?
+
+  rule          AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId])
+  @@index([startedAt])
+}
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String?
+  agencyId   String?
+  type       NotificationType @default(INFO)
+  category   String           @default("SYSTEM")
+  title      String
+  message    String
+  linkUrl    String?
+  isRead     Boolean          @default(false)
+  createdAt  DateTime         @default(now())
+
+  user       User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agency     Agency?          @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([agencyId])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  agencyId     String?
+  action       String
+  resourceType String
+  resourceId   String?
+  detailsJson  Json?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  agency       Agency?  @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([agencyId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model Session {
+  id          String   @id @default(cuid())
+  userId      String
+  tokenHash   String   @unique
+  userAgent   String?
+  ipAddress   String?
+  rememberMe  Boolean  @default(false)
+  expiresAt   DateTime
+  lastActiveAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model ApplicationSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  valueJson   Json
+  category    String   @default("GENERAL")
+  description String?
+  updatedAt   DateTime @updatedAt
+}

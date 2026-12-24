@@ -1,0 +1,40 @@
+# Render.com Blueprint for NumberIQ - Mobile Number Intelligence
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: numberiq
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: DEMO_MODE
+        value: "true"
+      - key: DATAYUGE_BASE_URL
+        value: https://api.datayuge.com
+      - key: DATAYUGE_API_VERSION
+        value: v4
+      - key: DATAYUGE_HTTP_METHOD
+        value: GET
+      - key: INITIAL_ADMIN_EMAIL
+        value: admin@numberiq.local
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false
+      - key: DATAYUGE_API_KEY
+        sync: false
+      - key: DATAYUGE_API_PATH
+        sync: false
+      - key: SQLITE_DB_PATH
+        value: /app/data/numberiq.db
+      - key: STORAGE_DIR
+        value: /app/storage

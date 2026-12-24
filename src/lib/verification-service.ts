@@ -1,0 +1,614 @@
+import { getDb, newId, nowIso } from "./db";
+import { decryptSecret, generateRefCode } from "./crypto";
+import { normalizeIndianMobile } from "./phone";
+import {
+  executeOperatorLookup,
+  type DatayugeVersion,
+  type ProviderConfigRuntime,
+} from "./datayuge";
+
+interface ProviderRow {
+  provider_name: string;
+  api_version: DatayugeVersion;
+  base_url: string;
+  api_path: string | null;
+  api_key_encrypted: string | null;
+  http_method: string;
+  timeout_ms: number;
+  max_concurrency: number;
+  rate_limit_per_minute: number;
+  max_daily_requests: number;
+  max_monthly_requests: number;
+  retry_limit: number;
+  cache_duration_hours: number;
+  estimated_cost_per_req: number;
+  is_enabled: number;
+  demo_mode: number;
+}
+
+export function getActiveDatayugeConfig(): ProviderConfigRuntime & {
+  cacheDurationHours: number;
+  maxDailyRequests: number;
+  maxMonthlyRequests: number;
+  estimatedCostPerReq: number;
+} {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM provider_configurations WHERE provider_name = 'datayuge'")
+    .get() as ProviderRow | undefined;
+
+  if (!row) {
+    return {
+      providerName: "datayuge",
+      apiVersion: "V4",
+      baseUrl: "https://api.datayuge.com",
+      apiPath: null,
+      apiKey: null,
+      httpMethod: "GET",
+      timeoutMs: 30000,
+      maxConcurrency: 5,
+      rateLimitPerMinute: 120,
+      retryLimit: 3,
+      demoMode: true,
+      isEnabled: false,
+      cacheDurationHours: 168,
+      maxDailyRequests: 10000,
+      maxMonthlyRequests: 250000,
+      estimatedCostPerReq: 0,
+    };
+  }
+
+  let apiKey: string | null = null;
+  if (row.api_key_encrypted) {
+    try {
+      apiKey = decryptSecret(row.api_key_encrypted);
+    } catch {
+      apiKey = null;
+    }
+  } else if (process.env.DATAYUGE_API_KEY) {
+    apiKey = process.env.DATAYUGE_API_KEY;
+  }
+
+  return {
+    providerName: row.provider_name,
+    apiVersion: row.api_version === "V1" ? "V1" : "V4",
+    baseUrl: row.base_url || "https://api.datayuge.com",
+    apiPath: row.api_path || process.env.DATAYUGE_API_PATH || null,
+    apiKey,
+    httpMethod: row.http_method || "GET",
+    timeoutMs: row.timeout_ms || 30000,
+    maxConcurrency: row.max_concurrency || 5,
+    rateLimitPerMinute: row.rate_limit_per_minute || 120,
+    retryLimit: row.retry_limit ?? 3,
+    demoMode: Boolean(row.demo_mode),
+    isEnabled: Boolean(row.is_enabled),
+    cacheDurationHours: row.cache_duration_hours ?? 168,
+    maxDailyRequests: row.max_daily_requests ?? 10000,
+    maxMonthlyRequests: row.max_monthly_requests ?? 250000,
+    estimatedCostPerReq: row.estimated_cost_per_req ?? 0,
+  };
+}
+
+export function checkQuotaExceeded(agencyId: string | null): {
+  exceeded: boolean;
+  reason?: string;
+} {
+  const db = getDb();
+  const cfg = getActiveDatayugeConfig();
+  if (cfg.demoMode) return { exceeded: false };
+
+  const todayPrefix = nowIso().slice(0, 10);
+  const monthPrefix = nowIso().slice(0, 7);
+
+  const globalToday = (
+    db
+      .prepare(
+        "SELECT COUNT(*) as c FROM api_usage_logs WHERE lookup_mode = 'LIVE' AND is_cached = 0 AND created_at LIKE ?"
+      )
+      .get(`${todayPrefix}%`) as { c: number }
+  ).c;
+
+  if (globalToday >= cfg.maxDailyRequests) {
+    return {
+      exceeded: true,
+      reason: `Global daily API limit reached (${globalToday}/${cfg.maxDailyRequests}).`,
+    };
+  }
+
+  const globalMonth = (
+    db
+      .prepare(
+        "SELECT COUNT(*) as c FROM api_usage_logs WHERE lookup_mode = 'LIVE' AND is_cached = 0 AND created_at LIKE ?"
+      )
+      .get(`${monthPrefix}%`) as { c: number }
+  ).c;
+
+  if (globalMonth >= cfg.maxMonthlyRequests) {
+    return {
+      exceeded: true,
+      reason: `Global monthly API limit reached (${globalMonth}/${cfg.maxMonthlyRequests}).`,
+    };
+  }
+
+  if (agencyId) {
+    const agency = db
+      .prepare("SELECT daily_request_limit, monthly_request_limit FROM agencies WHERE id = ?")
+      .get(agencyId) as { daily_request_limit: number; monthly_request_limit: number } | undefined;
+
+    if (agency) {
+      const agencyToday = (
+        db
+          .prepare(
+            "SELECT COUNT(*) as c FROM api_usage_logs WHERE agency_id = ? AND lookup_mode = 'LIVE' AND is_cached = 0 AND created_at LIKE ?"
+          )
+          .get(agencyId, `${todayPrefix}%`) as { c: number }
+      ).c;
+
+      if (agencyToday >= agency.daily_request_limit) {
+        return {
+          exceeded: true,
+          reason: `Agency daily request limit reached (${agencyToday}/${agency.daily_request_limit}).`,
+        };
+      }
+    }
+  }
+
+  return { exceeded: false };
+}
+
+export interface PerformLookupOutput {
+  requestId: string;
+  requestRef: string;
+  originalNumber: string;
+  normalizedNumber: string | null;
+  country: string;
+  formatValid: boolean;
+  validationError: string | null;
+  status: "SUCCESS" | "FAILED" | "INVALID" | "CACHED";
+  rawOperator: string | null;
+  normalizedOperator: string;
+  telecomCircle: string;
+  mnpStatus: string;
+  providerName: string;
+  apiVersion: string;
+  lookupMode: "DEMO" | "LIVE";
+  isCached: boolean;
+  processingMs: number;
+  verifiedAt: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  rawResponse?: Record<string, unknown> | null;
+  previousVerification?: {
+    verifiedAt: string;
+    normalizedOperator: string;
+    telecomCircle: string;
+    status: string;
+  } | null;
+}
+
+export async function performSingleVerification(params: {
+  rawInput: string;
+  userId?: string | null;
+  agencyId?: string | null;
+  jobId?: string | null;
+  customerRef?: string | null;
+  customerName?: string | null;
+  forceRefresh?: boolean;
+  includeRawResponse?: boolean;
+  saveToContacts?: boolean;
+}): Promise<PerformLookupOutput> {
+  const db = getDb();
+  const cfg = getActiveDatayugeConfig();
+  const requestId = newId("req");
+  const requestRef = generateRefCode("NIQ");
+  const ts = nowIso();
+
+  const norm = normalizeIndianMobile(params.rawInput);
+
+  if (!norm.isValid || !norm.normalized) {
+    db.prepare(`
+      INSERT INTO verification_requests (
+        id, request_ref, agency_id, user_id, job_id, customer_ref, customer_name,
+        original_input, normalized_number, country_code, format_valid, validation_error,
+        lookup_mode, provider_name, api_version, force_refresh, status, is_cached,
+        processing_ms, error_reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, ?, ?, ?, ?, 'INVALID', 0, 1, ?, ?)
+    `).run(
+      requestId,
+      requestRef,
+      params.agencyId || null,
+      params.userId || null,
+      params.jobId || null,
+      params.customerRef || null,
+      params.customerName || null,
+      norm.original,
+      norm.countryCode,
+      norm.error,
+      cfg.demoMode ? "DEMO" : "LIVE",
+      cfg.providerName,
+      cfg.apiVersion,
+      params.forceRefresh ? 1 : 0,
+      norm.error,
+      ts
+    );
+
+    return {
+      requestId,
+      requestRef,
+      originalNumber: norm.original,
+      normalizedNumber: null,
+      country: norm.countryCode === "UNSUPPORTED" ? "Unsupported" : "India (+91)",
+      formatValid: false,
+      validationError: norm.error,
+      status: "INVALID",
+      rawOperator: null,
+      normalizedOperator: "Unknown",
+      telecomCircle: "Not Available",
+      mnpStatus: "Not Available",
+      providerName: cfg.providerName,
+      apiVersion: cfg.apiVersion,
+      lookupMode: cfg.demoMode ? "DEMO" : "LIVE",
+      isCached: false,
+      processingMs: 1,
+      verifiedAt: ts,
+      errorCode: "INVALID_FORMAT",
+      errorMessage: norm.error,
+      rawResponse: null,
+      previousVerification: null,
+    };
+  }
+
+  // Find most recent previous verification for history hint
+  const prevRow = db
+    .prepare(`
+      SELECT verified_at, normalized_operator, telecom_circle, status, raw_operator,
+             provider_name, api_version, lookup_mode, fresh_until, raw_response_json, mnp_status
+      FROM verification_results
+      WHERE normalized_number = ?
+      ORDER BY verified_at DESC
+      LIMIT 1
+    `)
+    .get(norm.normalized) as
+    | {
+        verified_at: string;
+        normalized_operator: string;
+        telecom_circle: string;
+        status: string;
+        raw_operator: string | null;
+        provider_name: string;
+        api_version: string;
+        lookup_mode: "DEMO" | "LIVE";
+        fresh_until: string | null;
+        raw_response_json: string | null;
+        mnp_status: string;
+      }
+    | undefined;
+
+  const previousVerification = prevRow
+    ? {
+        verifiedAt: prevRow.verified_at,
+        normalizedOperator: prevRow.normalized_operator,
+        telecomCircle: prevRow.telecom_circle,
+        status: prevRow.status,
+      }
+    : null;
+
+  // Check cache freshness (unless forceRefresh is requested)
+  const expectedMode = cfg.demoMode ? "DEMO" : "LIVE";
+  if (
+    !params.forceRefresh &&
+    prevRow &&
+    prevRow.status === "SUCCESS" &&
+    prevRow.lookup_mode === expectedMode &&
+    prevRow.fresh_until &&
+    new Date(prevRow.fresh_until).getTime() > Date.now()
+  ) {
+    db.prepare(`
+      INSERT INTO verification_requests (
+        id, request_ref, agency_id, user_id, job_id, customer_ref, customer_name,
+        original_input, normalized_number, country_code, format_valid, lookup_mode,
+        provider_name, api_version, force_refresh, status, is_cached, processing_ms, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '+91', 1, ?, ?, ?, 0, 'CACHED', 1, 2, ?)
+    `).run(
+      requestId,
+      requestRef,
+      params.agencyId || null,
+      params.userId || null,
+      params.jobId || null,
+      params.customerRef || null,
+      params.customerName || null,
+      norm.original,
+      norm.normalized,
+      prevRow.lookup_mode,
+      prevRow.provider_name,
+      prevRow.api_version,
+      ts
+    );
+
+    db.prepare(`
+      INSERT INTO verification_results (
+        id, request_id, agency_id, normalized_number, original_number, raw_operator,
+        normalized_operator, telecom_circle, mnp_status, country, format_valid, status,
+        lookup_mode, provider_name, api_version, raw_response_json, is_cached, fresh_until, processing_ms, verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'India (+91)', 1, 'SUCCESS', ?, ?, ?, ?, 1, ?, 2, ?)
+    `).run(
+      newId("res"),
+      requestId,
+      params.agencyId || null,
+      norm.normalized,
+      norm.original,
+      prevRow.raw_operator,
+      prevRow.normalized_operator,
+      prevRow.telecom_circle,
+      prevRow.mnp_status || "Not Available",
+      prevRow.lookup_mode,
+      prevRow.provider_name,
+      prevRow.api_version,
+      prevRow.raw_response_json,
+      prevRow.fresh_until,
+      ts
+    );
+
+    db.prepare(`
+      INSERT INTO api_usage_logs (
+        id, agency_id, user_id, job_id, request_ref, provider_name, api_version,
+        lookup_mode, http_status, duration_ms, success, is_cached, is_duplicate_saved,
+        billable_estimate, estimated_cost, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 200, 2, 1, 1, 1, 0, 0, ?)
+    `).run(
+      newId("usg"),
+      params.agencyId || null,
+      params.userId || null,
+      params.jobId || null,
+      requestRef,
+      prevRow.provider_name,
+      prevRow.api_version,
+      prevRow.lookup_mode,
+      ts
+    );
+
+    return {
+      requestId,
+      requestRef,
+      originalNumber: norm.original,
+      normalizedNumber: norm.normalized,
+      country: "India (+91)",
+      formatValid: true,
+      validationError: null,
+      status: "CACHED",
+      rawOperator: prevRow.raw_operator,
+      normalizedOperator: prevRow.normalized_operator,
+      telecomCircle: prevRow.telecom_circle,
+      mnpStatus: prevRow.mnp_status || "Not Available",
+      providerName: prevRow.provider_name,
+      apiVersion: prevRow.api_version,
+      lookupMode: prevRow.lookup_mode,
+      isCached: true,
+      processingMs: 2,
+      verifiedAt: ts,
+      errorCode: null,
+      errorMessage: null,
+      rawResponse: params.includeRawResponse && prevRow.raw_response_json
+        ? (JSON.parse(prevRow.raw_response_json) as Record<string, unknown>)
+        : null,
+      previousVerification,
+    };
+  }
+
+  // Enforce quota limits before calling live provider
+  const quota = checkQuotaExceeded(params.agencyId || null);
+  if (quota.exceeded) {
+    db.prepare(`
+      INSERT INTO verification_requests (
+        id, request_ref, agency_id, user_id, job_id, customer_ref, customer_name,
+        original_input, normalized_number, country_code, format_valid, lookup_mode,
+        provider_name, api_version, force_refresh, status, is_cached, processing_ms, error_reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '+91', 1, ?, ?, ?, ?, 'FAILED', 0, 1, ?, ?)
+    `).run(
+      requestId,
+      requestRef,
+      params.agencyId || null,
+      params.userId || null,
+      params.jobId || null,
+      params.customerRef || null,
+      params.customerName || null,
+      norm.original,
+      norm.normalized,
+      expectedMode,
+      cfg.providerName,
+      cfg.apiVersion,
+      params.forceRefresh ? 1 : 0,
+      quota.reason || "Quota exceeded",
+      ts
+    );
+
+    return {
+      requestId,
+      requestRef,
+      originalNumber: norm.original,
+      normalizedNumber: norm.normalized,
+      country: "India (+91)",
+      formatValid: true,
+      validationError: null,
+      status: "FAILED",
+      rawOperator: null,
+      normalizedOperator: "Unknown",
+      telecomCircle: "Not Available",
+      mnpStatus: "Not Available",
+      providerName: cfg.providerName,
+      apiVersion: cfg.apiVersion,
+      lookupMode: expectedMode,
+      isCached: false,
+      processingMs: 1,
+      verifiedAt: ts,
+      errorCode: "QUOTA_EXCEEDED",
+      errorMessage: quota.reason || "API quota exceeded",
+      rawResponse: null,
+      previousVerification,
+    };
+  }
+
+  // Execute provider lookup (Live Datayuge or clearly labeled Demo Mode)
+  const exec = await executeOperatorLookup(norm.normalized, cfg);
+  const status: "SUCCESS" | "FAILED" = exec.success ? "SUCCESS" : "FAILED";
+  const freshUntil = exec.success
+    ? new Date(Date.now() + cfg.cacheDurationHours * 3600 * 1000).toISOString()
+    : null;
+
+  db.prepare(`
+    INSERT INTO verification_requests (
+      id, request_ref, agency_id, user_id, job_id, customer_ref, customer_name,
+      original_input, normalized_number, country_code, format_valid, lookup_mode,
+      provider_name, api_version, force_refresh, status, is_cached, processing_ms, error_reason, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '+91', 1, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+  `).run(
+    requestId,
+    requestRef,
+    params.agencyId || null,
+    params.userId || null,
+    params.jobId || null,
+    params.customerRef || null,
+    params.customerName || null,
+    norm.original,
+    norm.normalized,
+    exec.lookupMode,
+    exec.providerName,
+    exec.apiVersion,
+    params.forceRefresh ? 1 : 0,
+    status,
+    exec.durationMs,
+    exec.errorMessage,
+    ts
+  );
+
+  db.prepare(`
+    INSERT INTO verification_results (
+      id, request_id, agency_id, normalized_number, original_number, raw_operator,
+      normalized_operator, telecom_circle, mnp_status, country, format_valid, status,
+      lookup_mode, provider_name, api_version, raw_response_json, error_reason,
+      is_cached, fresh_until, processing_ms, verified_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'India (+91)', 1, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+  `).run(
+    newId("res"),
+    requestId,
+    params.agencyId || null,
+    norm.normalized,
+    norm.original,
+    exec.rawOperator,
+    exec.normalizedOperator,
+    exec.telecomCircle,
+    exec.mnpStatus,
+    status,
+    exec.lookupMode,
+    exec.providerName,
+    exec.apiVersion,
+    exec.rawResponse ? JSON.stringify(exec.rawResponse) : null,
+    exec.errorMessage,
+    freshUntil,
+    exec.durationMs,
+    ts
+  );
+
+  db.prepare(`
+    INSERT INTO api_usage_logs (
+      id, agency_id, user_id, job_id, request_ref, provider_name, api_version,
+      lookup_mode, http_status, duration_ms, success, is_cached, is_duplicate_saved,
+      billable_estimate, estimated_cost, error_code, error_message, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
+  `).run(
+    newId("usg"),
+    params.agencyId || null,
+    params.userId || null,
+    params.jobId || null,
+    requestRef,
+    exec.providerName,
+    exec.apiVersion,
+    exec.lookupMode,
+    exec.httpStatus,
+    exec.durationMs,
+    exec.success ? 1 : 0,
+    exec.lookupMode === "LIVE" ? 1 : 0,
+    exec.lookupMode === "LIVE" ? cfg.estimatedCostPerReq : 0,
+    exec.errorCode,
+    exec.errorMessage,
+    ts
+  );
+
+  // Optionally save/update contact database record
+  if (params.saveToContacts && norm.normalized) {
+    const existingContact = db
+      .prepare("SELECT id FROM contacts WHERE normalized_number = ? AND (agency_id = ? OR (agency_id IS NULL AND ? IS NULL))")
+      .get(norm.normalized, params.agencyId || null, params.agencyId || null) as
+      | { id: string }
+      | undefined;
+
+    if (existingContact) {
+      db.prepare(`
+        UPDATE contacts
+        SET current_operator = ?, raw_operator = ?, telecom_circle = ?, mnp_status = ?,
+            format_valid = 1, last_verification_status = ?, last_verified_at = ?, last_provider = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        exec.normalizedOperator,
+        exec.rawOperator,
+        exec.telecomCircle,
+        exec.mnpStatus,
+        status,
+        ts,
+        exec.providerName,
+        ts,
+        existingContact.id
+      );
+    } else {
+      db.prepare(`
+        INSERT INTO contacts (
+          id, agency_id, created_by_id, customer_ref, full_name, original_number, normalized_number,
+          country_code, current_operator, raw_operator, telecom_circle, mnp_status, format_valid,
+          last_verification_status, last_verified_at, last_provider, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, '+91', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+      `).run(
+        newId("cnt"),
+        params.agencyId || null,
+        params.userId || null,
+        params.customerRef || null,
+        params.customerName || null,
+        norm.original,
+        norm.normalized,
+        exec.normalizedOperator,
+        exec.rawOperator,
+        exec.telecomCircle,
+        exec.mnpStatus,
+        status,
+        ts,
+        exec.providerName,
+        ts,
+        ts
+      );
+    }
+  }
+
+  return {
+    requestId,
+    requestRef,
+    originalNumber: norm.original,
+    normalizedNumber: norm.normalized,
+    country: "India (+91)",
+    formatValid: true,
+    validationError: null,
+    status,
+    rawOperator: exec.rawOperator,
+    normalizedOperator: exec.normalizedOperator,
+    telecomCircle: exec.telecomCircle,
+    mnpStatus: exec.mnpStatus,
+    providerName: exec.providerName,
+    apiVersion: exec.apiVersion,
+    lookupMode: exec.lookupMode,
+    isCached: false,
+    processingMs: exec.durationMs,
+    verifiedAt: ts,
+    errorCode: exec.errorCode,
+    errorMessage: exec.errorMessage,
+    rawResponse: params.includeRawResponse ? exec.rawResponse : null,
+    previousVerification,
+  };
+}

@@ -1,0 +1,74 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireApiAuth } from "@/lib/auth";
+import { getDb, nowIso, writeAuditLog } from "@/lib/db";
+import { normalizeIndianMobile } from "@/lib/phone";
+import { executeOperatorLookup } from "@/lib/datayuge";
+import { getActiveDatayugeConfig } from "@/lib/verification-service";
+import { PERMISSIONS } from "@/lib/rbac";
+
+const testSchema = z.object({
+  testNumber: z.string().min(10, "Enter a valid 10-digit authorized test number"),
+});
+
+export async function POST(req: Request) {
+  const auth = await requireApiAuth(PERMISSIONS.API_CONFIG_MANAGE);
+  if (!auth.ok) return auth.response;
+
+  const body = await req.json().catch(() => ({}));
+  const parsed = testSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message || "Invalid test number" }, { status: 400 });
+  }
+
+  const norm = normalizeIndianMobile(parsed.data.testNumber);
+  if (!norm.isValid || !norm.normalized) {
+    return NextResponse.json({ error: norm.error || "Invalid Indian mobile number" }, { status: 400 });
+  }
+
+  const cfg = getActiveDatayugeConfig();
+  const result = await executeOperatorLookup(norm.normalized, {
+    ...cfg,
+    demoMode: cfg.demoMode,
+    isEnabled: cfg.isEnabled,
+  });
+
+  const db = getDb();
+  const ts = nowIso();
+  const status = result.success
+    ? result.lookupMode === "DEMO"
+      ? "DEMO_MODE"
+      : "CONNECTED"
+    : "ERROR";
+  const message = result.success
+    ? result.lookupMode === "DEMO"
+      ? `Demo Mode check succeeded (${result.normalizedOperator} · ${result.telecomCircle}). Switch off Demo Mode after configuring credentials for a real Datayuge check.`
+      : `Live Datayuge connection verified (${result.normalizedOperator} · ${result.telecomCircle}) in ${result.durationMs}ms.`
+    : result.errorMessage || "Connection test failed";
+
+  db.prepare(`
+    UPDATE provider_configurations
+    SET last_health_status = ?, last_health_message = ?, last_health_check_at = ?, updated_at = ?
+    WHERE provider_name = 'datayuge'
+  `).run(status, message, ts, ts);
+
+  writeAuditLog({
+    userId: auth.user.id,
+    agencyId: auth.user.agencyId,
+    action: "API_CONNECTION_TEST",
+    resourceType: "PROVIDER_CONFIG",
+    resourceId: "datayuge",
+    details: { status, mode: result.lookupMode, durationMs: result.durationMs, errorCode: result.errorCode },
+  });
+
+  return NextResponse.json({
+    ok: result.success,
+    status,
+    message,
+    mode: result.lookupMode,
+    durationMs: result.durationMs,
+    operator: result.normalizedOperator,
+    circle: result.telecomCircle,
+    errorCode: result.errorCode,
+  });
+}
