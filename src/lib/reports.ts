@@ -249,3 +249,158 @@ export async function generateReportFile(params: {
     rowCount: params.rows.length,
   };
 }
+
+/**
+ * Loads the exact original uploaded .xlsx workbook and updates Operator / City / State / Circle
+ * cells IN-PLACE while keeping every original sheet, header, fill, font, border, and column
+ * width completely untouched.
+ */
+export async function generateOriginalFormatExcelReport(params: {
+  name: string;
+  originalFilePath: string;
+  items: {
+    rowNumber: number;
+    originalNumber: string;
+    normalizedNumber: string | null;
+    normalizedOperator: string | null;
+    rawOperator: string | null;
+    telecomCircle: string | null;
+    status: string;
+  }[];
+  agencyId?: string | null;
+  createdById?: string | null;
+  jobId?: string | null;
+}): Promise<{
+  id: string;
+  reportCode: string;
+  storagePath: string;
+  sizeBytes: number;
+  rowCount: number;
+} | null> {
+  if (!fs.existsSync(params.originalFilePath)) return null;
+  const ext = path.extname(params.originalFilePath).toLowerCase();
+  if (ext !== ".xlsx") return null;
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(params.originalFilePath);
+  const ws = wb.worksheets[0];
+  if (!ws) return null;
+
+  // Map normalized numbers (and row index fallback) to verified results
+  const byNumber = new Map<string, (typeof params.items)[number]>();
+  for (const it of params.items) {
+    if (it.normalizedNumber) {
+      byNumber.set(it.normalizedNumber, it);
+    }
+  }
+
+  // Detect header columns in row 1 (case-insensitive)
+  let mobileColIdx = -1;
+  let operatorColIdx = -1;
+  let circleStateCityCols: number[] = [];
+
+  const headerRow = ws.getRow(1);
+  headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+    const label = String(cell.text || cell.value || "").trim().toLowerCase();
+    if (
+      mobileColIdx === -1 &&
+      /(mobile|phone|contact\s*no|contact\s*number|msisdn|number)/.test(label)
+    ) {
+      mobileColIdx = colNumber;
+    }
+    if (
+      operatorColIdx === -1 &&
+      /(operator|network|carrier|service\s*provider|telecom\s*operator)/.test(label)
+    ) {
+      operatorColIdx = colNumber;
+    }
+    if (/(city|state|circle|region|telecom\s*circle)/.test(label)) {
+      circleStateCityCols.push(colNumber);
+    }
+  });
+
+  // Update cells IN-PLACE without altering styles/fills/widths/borders
+  let updatedCount = 0;
+  for (let r = 2; r <= ws.rowCount; r += 1) {
+    const row = ws.getRow(r);
+    let matched: (typeof params.items)[number] | undefined;
+
+    if (mobileColIdx > 0) {
+      const cell = row.getCell(mobileColIdx);
+      const rawVal =
+        typeof cell.value === "number" && Number.isInteger(cell.value)
+          ? cell.value.toFixed(0)
+          : String(cell.text || cell.value || "");
+      const digits = rawVal.replace(/\D/g, "");
+      const norm10 =
+        digits.length === 12 && digits.startsWith("91")
+          ? digits.slice(2)
+          : digits.length === 11 && digits.startsWith("0")
+            ? digits.slice(1)
+            : digits.length === 10
+              ? digits
+              : null;
+      if (norm10) {
+        matched = byNumber.get(norm10);
+      }
+    }
+
+    if (!matched) {
+      matched = params.items.find((it) => it.rowNumber === r - 1);
+    }
+    if (!matched || !["SUCCESS", "CACHED"].includes(matched.status)) continue;
+
+    if (operatorColIdx > 0 && matched.normalizedOperator) {
+      row.getCell(operatorColIdx).value = sanitizeSpreadsheetCell(
+        matched.normalizedOperator
+      );
+    }
+
+    if (circleStateCityCols.length > 0 && matched.telecomCircle) {
+      for (const colIdx of circleStateCityCols) {
+        row.getCell(colIdx).value = sanitizeSpreadsheetCell(
+          matched.telecomCircle
+        );
+      }
+    }
+
+    row.commit();
+    updatedCount += 1;
+  }
+
+  const reportsDir = path.join(STORAGE_DIR, "reports");
+  fs.mkdirSync(reportsDir, { recursive: true });
+
+  const id = newId("rpt");
+  const reportCode = generateRefCode("ORG");
+  const storagePath = path.join(reportsDir, `${reportCode}.xlsx`);
+  await wb.xlsx.writeFile(storagePath);
+
+  const stat = fs.statSync(storagePath);
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO generated_reports (
+      id, report_code, agency_id, created_by_id, job_id, name, report_type,
+      format, filters_json, row_count, size_bytes, storage_path, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'ORIGINAL_FORMAT_XLSX', 'XLSX', NULL, ?, ?, ?, ?)
+  `).run(
+    id,
+    reportCode,
+    params.agencyId || null,
+    params.createdById || null,
+    params.jobId || null,
+    params.name,
+    updatedCount,
+    stat.size,
+    storagePath,
+    nowIso()
+  );
+
+  return {
+    id,
+    reportCode,
+    storagePath,
+    sizeBytes: stat.size,
+    rowCount: updatedCount,
+  };
+}

@@ -410,14 +410,20 @@ export default function BulkVerificationPage() {
           </div>
 
           <div className="flex flex-wrap gap-2 pt-3 border-t border-[var(--border-subtle)]">
-            {jobReports.map((r) => (
-              <a key={r.id} href={`/api/reports/${r.id}/download`}>
-                <Button size="sm" variant={r.format === "XLSX" ? "primary" : "outline"}>
-                  <Download className="w-4 h-4" />
-                  Download {r.format}
-                </Button>
-              </a>
-            ))}
+            {jobReports.map((r) => {
+              const isOriginal = r.name.toLowerCase().includes("original format");
+              return (
+                <a key={r.id} href={`/api/reports/${r.id}/download`}>
+                  <Button
+                    size="sm"
+                    variant={isOriginal ? "primary" : r.format === "XLSX" ? "secondary" : "outline"}
+                  >
+                    <Download className="w-4 h-4" />
+                    {isOriginal ? "Updated Original Excel" : `Download ${r.format}`}
+                  </Button>
+                </a>
+              );
+            })}
             {liveProgress.status === "COMPLETED" && jobReports.length === 0 && (
               <Link href="/reports">
                 <Button size="sm">

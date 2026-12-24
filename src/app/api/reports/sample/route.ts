@@ -4,11 +4,12 @@ export async function GET() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Contacts");
   const header = ws.addRow([
-    "Customer ID",
-    "Customer Name",
+    "Sr. No",
+    "Company Name",
     "Mobile Number",
-    "Alternate Number",
+    "Operator",
     "City",
+    "State",
   ]);
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
   header.fill = {
@@ -16,17 +17,16 @@ export async function GET() {
     pattern: "solid",
     fgColor: { argb: "FF07192E" },
   };
-  ws.addRow(["CUST-1001", "Aarav Sharma", "+91 98765 43210", "", "Bengaluru"]);
-  ws.addRow(["CUST-1002", "Priya Patel", "9123456789", "09811223344", "Mumbai"]);
-  ws.addRow(["CUST-1003", "Rohan Verma", "09988776655", "", "New Delhi"]);
-  ws.addRow(["CUST-1004", "Sneha Iyer", "8765432109", "", "Chennai"]);
-  ws.addRow(["CUST-1005", "Invalid Sample", "12345", "", "Pune"]);
+  ws.addRow([1, "Anv communications", "919096878708", "", "", ""]);
+  ws.addRow([2, "Sample Enterprises", "+91 98765 43210", "", "", ""]);
+  ws.addRow([3, "Apex Telecom", "9123456789", "", "", ""]);
   ws.columns = [
-    { width: 16 },
+    { width: 10 },
+    { width: 24 },
+    { width: 18 },
+    { width: 20 },
     { width: 22 },
-    { width: 20 },
-    { width: 20 },
-    { width: 16 },
+    { width: 22 },
   ];
 
   const buffer = await wb.xlsx.writeBuffer();

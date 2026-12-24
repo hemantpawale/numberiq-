@@ -1,7 +1,11 @@
 import { EventEmitter } from "node:events";
 import { createNotification, getDb, nowIso } from "./db";
 import { performSingleVerification } from "./verification-service";
-import { generateReportFile, type ExportRow } from "./reports";
+import {
+  generateOriginalFormatExcelReport,
+  generateReportFile,
+  type ExportRow,
+} from "./reports";
 
 declare global {
   var __numberiqJobEmitter: EventEmitter | undefined;
@@ -293,8 +297,34 @@ async function processJobLoop(jobId: string) {
     }));
 
     const jobName = String(job.name || job.job_code);
+
+    // Preserve exact original Excel format if job came from an uploaded .xlsx file
+    if (job.uploaded_file_id) {
+      const uploadedFile = db
+        .prepare("SELECT storage_path FROM uploaded_files WHERE id = ?")
+        .get(String(job.uploaded_file_id)) as { storage_path: string } | undefined;
+      if (uploadedFile?.storage_path) {
+        await generateOriginalFormatExcelReport({
+          name: `${jobName} (Original Format Updated)`,
+          originalFilePath: uploadedFile.storage_path,
+          items: items.map((it) => ({
+            rowNumber: Number(it.row_number),
+            originalNumber: String(it.original_number),
+            normalizedNumber: (it.normalized_number as string) || null,
+            normalizedOperator: (it.normalized_operator as string) || null,
+            rawOperator: (it.raw_operator as string) || null,
+            telecomCircle: (it.telecom_circle as string) || null,
+            status: String(it.status),
+          })),
+          agencyId,
+          createdById: userId,
+          jobId,
+        });
+      }
+    }
+
     await generateReportFile({
-      name: `${jobName} (Excel)`,
+      name: `${jobName} (Full Report Excel)`,
       reportType: "BULK_VERIFICATION",
       format: "XLSX",
       rows,
