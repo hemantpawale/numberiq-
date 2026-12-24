@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
@@ -9,10 +9,23 @@ const inter = Inter({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
+  themeColor: "#07192E",
+};
+
 export const metadata: Metadata = {
   title: "NumberIQ — Mobile Number Intelligence & Verification",
   description:
-    "Enterprise-grade Indian mobile number intelligence, operator lookup, MNP-aware verification, bulk processing, and analytics powered by Datayuge.",
+    "Enterprise-grade Indian mobile number intelligence, operator lookup, MNP-aware verification, bulk processing, and analytics powered by Datayuge & Way2API.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "NumberIQ",
+  },
 };
 
 export default function RootLayout({

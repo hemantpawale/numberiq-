@@ -238,11 +238,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+              className="lg:hidden p-2 -ml-1 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
+
+            <Link href="/" className="flex lg:hidden items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-[#2563EB] flex items-center justify-center shrink-0 shadow-sm">
+                <Radio className="w-3.5 h-3.5 text-white" />
+              </div>
+              <span className="text-sm font-bold tracking-tight text-[var(--text-primary)] truncate">
+                NumberIQ
+              </span>
+            </Link>
 
             <form onSubmit={handleGlobalSearch} className="hidden sm:flex items-center relative max-w-xs w-full">
               <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 pointer-events-none" />
@@ -351,10 +360,80 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {/* Page Container */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto min-w-0">
+        {/* Page Container (padded bottom on mobile for native tab bar) */}
+        <main className="flex-1 p-3.5 sm:p-6 pb-24 lg:pb-6 max-w-[1600px] w-full mx-auto min-w-0">
           {children}
         </main>
+
+        {/* Native App-Style Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-5 h-16 items-center px-1">
+            {[
+              { label: "Home", href: "/", icon: <LayoutDashboard className="w-5 h-5" /> },
+              { label: "Lookup", href: "/lookup", icon: <Search className="w-5 h-5" /> },
+              { label: "Bulk", href: "/bulk", icon: <Upload className="w-5 h-5" />, primary: true },
+              { label: "History", href: "/history", icon: <History className="w-5 h-5" /> },
+            ].map((tab) => {
+              const active = tab.href === "/" ? pathname === "/" : pathname.startsWith(tab.href);
+              if (tab.primary) {
+                return (
+                  <Link
+                    key={tab.href}
+                    href={tab.href}
+                    className="flex flex-col items-center justify-center gap-0.5 -mt-4"
+                  >
+                    <span
+                      className={cn(
+                        "w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md transition-transform active:scale-95",
+                        active ? "bg-[#1D4ED8] ring-4 ring-blue-500/20" : "bg-[#2563EB]"
+                      )}
+                    >
+                      {tab.icon}
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[10px] font-semibold leading-none",
+                        active ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
+                      )}
+                    >
+                      {tab.label}
+                    </span>
+                  </Link>
+                );
+              }
+              return (
+                <Link
+                  key={tab.href}
+                  href={tab.href}
+                  className={cn(
+                    "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95",
+                    active ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
+                  )}
+                >
+                  {tab.icon}
+                  <span className={cn("text-[10px] leading-none", active ? "font-semibold" : "font-medium")}>
+                    {tab.label}
+                  </span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className={cn(
+                "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95 cursor-pointer",
+                mobileOpen ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
+              )}
+              aria-label="Open all menus"
+            >
+              <Menu className="w-5 h-5" />
+              <span className="text-[10px] font-medium leading-none">More</span>
+            </button>
+          </div>
+        </nav>
       </div>
     </div>
   );
