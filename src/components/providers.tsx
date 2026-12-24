@@ -23,6 +23,7 @@ export interface ModeInfo {
   isEnabled: boolean;
   apiVersion: string;
   providerName: string;
+  label?: string;
 }
 
 interface AuthContextValue {

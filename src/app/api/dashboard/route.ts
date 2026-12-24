@@ -139,8 +139,8 @@ export async function GET() {
 
   const cfg = getActiveDatayugeConfig();
   const cfgRow = db
-    .prepare("SELECT last_health_status, last_health_message, last_health_check_at FROM provider_configurations WHERE provider_name = 'datayuge'")
-    .get() as { last_health_status: string; last_health_message: string | null; last_health_check_at: string | null } | undefined;
+    .prepare("SELECT last_health_status, last_health_message, last_health_check_at FROM provider_configurations WHERE provider_name = ?")
+    .get(cfg.providerName) as { last_health_status: string; last_health_message: string | null; last_health_check_at: string | null } | undefined;
 
   return NextResponse.json({
     kpis: {
@@ -156,6 +156,7 @@ export async function GET() {
       activeJobs: jobStats.active_jobs || 0,
     },
     apiStatus: {
+      providerName: cfg.providerName,
       mode: cfg.demoMode ? "DEMO" : "LIVE",
       isEnabled: cfg.isEnabled,
       version: cfg.apiVersion,

@@ -10,6 +10,11 @@ import {
   validateDatayugeBaseUrl,
   runDemoOperatorLookup,
 } from "../lib/datayuge";
+import {
+  parseWay2ApiResponse,
+  validateWay2ApiBaseUrl,
+  runDemoWay2ApiLookup,
+} from "../lib/way2api";
 import { encryptSecret, decryptSecret } from "../lib/crypto";
 
 describe("Indian mobile number normalization", () => {
@@ -103,6 +108,61 @@ describe("Datayuge API adapter", () => {
     expect(res.lookupMode).toBe("DEMO");
     expect(res.success).toBe(true);
     expect(res.rawResponse?._demo).toBe(true);
+  });
+});
+
+describe("Way2API adapter", () => {
+  it("parses official Way2API Operator & Circle response including type and order_id", () => {
+    const parsed = parseWay2ApiResponse({
+      status: "SUCCESS",
+      status_code: 200,
+      charged: true,
+      success: true,
+      message_code: "OK",
+      order_id: "W2A1739512345abcdef01",
+      data: {
+        result: {
+          mobile_number: "9876543210",
+          operator: "Jio",
+          circle: "Karnataka",
+          type: "Prepaid",
+        },
+      },
+    });
+    expect(parsed.ok).toBe(true);
+    expect(parsed.rawOperator).toBe("Jio");
+    expect(parsed.telecomCircle).toBe("Karnataka");
+    expect(parsed.numberType).toBe("Prepaid");
+    expect(parsed.charged).toBe(true);
+    expect(parsed.orderId).toBe("W2A1739512345abcdef01");
+  });
+
+  it("handles Way2API error responses", () => {
+    const parsed = parseWay2ApiResponse({
+      status: "FAILED",
+      success: false,
+      charged: false,
+      message_code: "INVALID_TOKEN",
+      message: "Unauthorized API token",
+    });
+    expect(parsed.ok).toBe(false);
+    expect(parsed.charged).toBe(false);
+    expect(parsed.errorCode).toBe("INVALID_TOKEN");
+  });
+
+  it("enforces SSRF allowlist on Way2API base URL", () => {
+    expect(validateWay2ApiBaseUrl("https://app.way2api.com").valid).toBe(true);
+    expect(validateWay2ApiBaseUrl("http://app.way2api.com").valid).toBe(false);
+    expect(validateWay2ApiBaseUrl("https://evil.example.com").valid).toBe(false);
+  });
+
+  it("labels Way2API Demo Mode responses clearly", () => {
+    const res = runDemoWay2ApiLookup("9876543210");
+    expect(res.lookupMode).toBe("DEMO");
+    expect(res.providerName).toBe("way2api-demo");
+    expect(res.charged).toBe(false);
+    expect(res.rawResponse?._demo).toBe(true);
+    expect(["Prepaid", "Postpaid"]).toContain(res.numberType);
   });
 });
 

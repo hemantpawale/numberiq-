@@ -6,9 +6,29 @@ import {
   type DatayugeVersion,
   type ProviderConfigRuntime,
 } from "./datayuge";
+import { executeWay2ApiLookup } from "./way2api";
+
+export type ActiveProviderId = "datayuge" | "way2api";
+
+export function getActiveProviderName(): ActiveProviderId {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value_json FROM application_settings WHERE key = 'active_operator_provider'")
+      .get() as { value_json: string } | undefined;
+    if (row?.value_json) {
+      const parsed = JSON.parse(row.value_json);
+      if (parsed === "way2api") return "way2api";
+    }
+  } catch {
+    // Fallback to default provider
+  }
+  return "datayuge";
+}
 
 interface ProviderRow {
   provider_name: string;
+  api_type: string;
   api_version: DatayugeVersion;
   base_url: string;
   api_path: string | null;
@@ -26,7 +46,7 @@ interface ProviderRow {
   demo_mode: number;
 }
 
-export function getActiveDatayugeConfig(): ProviderConfigRuntime & {
+export function getProviderConfigByName(providerName: ActiveProviderId): ProviderConfigRuntime & {
   cacheDurationHours: number;
   maxDailyRequests: number;
   maxMonthlyRequests: number;
@@ -34,26 +54,26 @@ export function getActiveDatayugeConfig(): ProviderConfigRuntime & {
 } {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM provider_configurations WHERE provider_name = 'datayuge'")
-    .get() as ProviderRow | undefined;
+    .prepare("SELECT * FROM provider_configurations WHERE provider_name = ?")
+    .get(providerName) as ProviderRow | undefined;
 
   if (!row) {
     return {
-      providerName: "datayuge",
-      apiVersion: "V4",
-      baseUrl: "https://api.datayuge.com",
-      apiPath: null,
+      providerName,
+      apiVersion: providerName === "way2api" ? "V1" : "V4",
+      baseUrl: providerName === "way2api" ? "https://app.way2api.com" : "https://api.datayuge.com",
+      apiPath: providerName === "way2api" ? "/api/v1/operator-circle/check" : null,
       apiKey: null,
-      httpMethod: "GET",
+      httpMethod: providerName === "way2api" ? "POST" : "GET",
       timeoutMs: 30000,
-      maxConcurrency: 5,
-      rateLimitPerMinute: 120,
-      retryLimit: 3,
+      maxConcurrency: providerName === "way2api" ? 3 : 5,
+      rateLimitPerMinute: providerName === "way2api" ? 60 : 120,
+      retryLimit: providerName === "way2api" ? 2 : 3,
       demoMode: true,
       isEnabled: false,
       cacheDurationHours: 168,
       maxDailyRequests: 10000,
-      maxMonthlyRequests: 250000,
+      maxMonthlyRequests: providerName === "way2api" ? 300000 : 250000,
       estimatedCostPerReq: 0,
     };
   }
@@ -65,28 +85,59 @@ export function getActiveDatayugeConfig(): ProviderConfigRuntime & {
     } catch {
       apiKey = null;
     }
-  } else if (process.env.DATAYUGE_API_KEY) {
+  } else if (providerName === "datayuge" && process.env.DATAYUGE_API_KEY) {
     apiKey = process.env.DATAYUGE_API_KEY;
+  } else if (providerName === "way2api" && process.env.WAY2API_API_KEY) {
+    apiKey = process.env.WAY2API_API_KEY;
   }
 
   return {
     providerName: row.provider_name,
     apiVersion: row.api_version === "V1" ? "V1" : "V4",
-    baseUrl: row.base_url || "https://api.datayuge.com",
-    apiPath: row.api_path || process.env.DATAYUGE_API_PATH || null,
+    baseUrl:
+      row.base_url ||
+      (providerName === "way2api" ? "https://app.way2api.com" : "https://api.datayuge.com"),
+    apiPath:
+      row.api_path ||
+      (providerName === "way2api"
+        ? "/api/v1/operator-circle/check"
+        : process.env.DATAYUGE_API_PATH || null),
     apiKey,
-    httpMethod: row.http_method || "GET",
+    httpMethod: row.http_method || (providerName === "way2api" ? "POST" : "GET"),
     timeoutMs: row.timeout_ms || 30000,
-    maxConcurrency: row.max_concurrency || 5,
-    rateLimitPerMinute: row.rate_limit_per_minute || 120,
-    retryLimit: row.retry_limit ?? 3,
+    maxConcurrency: row.max_concurrency || (providerName === "way2api" ? 3 : 5),
+    rateLimitPerMinute: row.rate_limit_per_minute || (providerName === "way2api" ? 60 : 120),
+    retryLimit: row.retry_limit ?? (providerName === "way2api" ? 2 : 3),
     demoMode: Boolean(row.demo_mode),
     isEnabled: Boolean(row.is_enabled),
     cacheDurationHours: row.cache_duration_hours ?? 168,
     maxDailyRequests: row.max_daily_requests ?? 10000,
-    maxMonthlyRequests: row.max_monthly_requests ?? 250000,
+    maxMonthlyRequests: row.max_monthly_requests ?? (providerName === "way2api" ? 300000 : 250000),
     estimatedCostPerReq: row.estimated_cost_per_req ?? 0,
   };
+}
+
+/**
+ * Returns the configuration for the single currently active operator provider.
+ * Never returns both providers for execution.
+ */
+export function getActiveDatayugeConfig() {
+  const active = getActiveProviderName();
+  return getProviderConfigByName(active);
+}
+
+export function getActiveProviderLabel(): string {
+  const cfg = getActiveDatayugeConfig();
+  if (cfg.demoMode) {
+    return cfg.providerName === "way2api" ? "Demo · Way2API" : "Demo Mode";
+  }
+  if (!cfg.isEnabled || !cfg.apiKey) {
+    return "Not Configured";
+  }
+  if (cfg.providerName === "way2api") {
+    return "Way2API · Live";
+  }
+  return `Datayuge · ${cfg.apiVersion}`;
 }
 
 export function checkQuotaExceeded(agencyId: string | null): {
@@ -168,7 +219,9 @@ export interface PerformLookupOutput {
   rawOperator: string | null;
   normalizedOperator: string;
   telecomCircle: string;
+  numberType: string;
   mnpStatus: string;
+  providerOrderId: string | null;
   providerName: string;
   apiVersion: string;
   lookupMode: "DEMO" | "LIVE";
@@ -244,7 +297,9 @@ export async function performSingleVerification(params: {
       rawOperator: null,
       normalizedOperator: "Unknown",
       telecomCircle: "Not Available",
+      numberType: "Not Available",
       mnpStatus: "Not Available",
+      providerOrderId: null,
       providerName: cfg.providerName,
       apiVersion: cfg.apiVersion,
       lookupMode: cfg.demoMode ? "DEMO" : "LIVE",
@@ -379,7 +434,9 @@ export async function performSingleVerification(params: {
       rawOperator: prevRow.raw_operator,
       normalizedOperator: prevRow.normalized_operator,
       telecomCircle: prevRow.telecom_circle,
+      numberType: "Not Available",
       mnpStatus: prevRow.mnp_status || "Not Available",
+      providerOrderId: null,
       providerName: prevRow.provider_name,
       apiVersion: prevRow.api_version,
       lookupMode: prevRow.lookup_mode,
@@ -434,7 +491,9 @@ export async function performSingleVerification(params: {
       rawOperator: null,
       normalizedOperator: "Unknown",
       telecomCircle: "Not Available",
+      numberType: "Not Available",
       mnpStatus: "Not Available",
+      providerOrderId: null,
       providerName: cfg.providerName,
       apiVersion: cfg.apiVersion,
       lookupMode: expectedMode,
@@ -448,8 +507,28 @@ export async function performSingleVerification(params: {
     };
   }
 
-  // Execute provider lookup (Live Datayuge or clearly labeled Demo Mode)
-  const exec = await executeOperatorLookup(norm.normalized, cfg);
+  // Execute strictly the single active provider (never both, never failover)
+  const exec =
+    cfg.providerName === "way2api"
+      ? await executeWay2ApiLookup(norm.normalized, {
+          providerName: "way2api",
+          baseUrl: cfg.baseUrl,
+          apiPath: cfg.apiPath || "/api/v1/operator-circle/check",
+          apiKey: cfg.apiKey,
+          httpMethod: "POST",
+          timeoutMs: cfg.timeoutMs,
+          maxConcurrency: cfg.maxConcurrency,
+          rateLimitPerMinute: cfg.rateLimitPerMinute,
+          retryLimit: cfg.retryLimit,
+          demoMode: cfg.demoMode,
+          isEnabled: cfg.isEnabled,
+        })
+      : {
+          ...(await executeOperatorLookup(norm.normalized, cfg)),
+          numberType: "Not Available",
+          orderId: null as string | null,
+          charged: null as boolean | null,
+        };
   const status: "SUCCESS" | "FAILED" = exec.success ? "SUCCESS" : "FAILED";
   const freshUntil = exec.success
     ? new Date(Date.now() + cfg.cacheDurationHours * 3600 * 1000).toISOString()
@@ -486,8 +565,8 @@ export async function performSingleVerification(params: {
       id, request_id, agency_id, normalized_number, original_number, raw_operator,
       normalized_operator, telecom_circle, mnp_status, country, format_valid, status,
       lookup_mode, provider_name, api_version, raw_response_json, error_reason,
-      is_cached, fresh_until, processing_ms, verified_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'India (+91)', 1, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+      is_cached, fresh_until, processing_ms, verified_at, number_type, provider_order_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'India (+91)', 1, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
   `).run(
     newId("res"),
     requestId,
@@ -506,7 +585,9 @@ export async function performSingleVerification(params: {
     exec.errorMessage,
     freshUntil,
     exec.durationMs,
-    ts
+    ts,
+    exec.numberType || "Not Available",
+    exec.orderId || null
   );
 
   db.prepare(`
@@ -599,7 +680,9 @@ export async function performSingleVerification(params: {
     rawOperator: exec.rawOperator,
     normalizedOperator: exec.normalizedOperator,
     telecomCircle: exec.telecomCircle,
+    numberType: exec.numberType || "Not Available",
     mnpStatus: exec.mnpStatus,
+    providerOrderId: exec.orderId || null,
     providerName: exec.providerName,
     apiVersion: exec.apiVersion,
     lookupMode: exec.lookupMode,

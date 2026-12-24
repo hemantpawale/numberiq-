@@ -40,7 +40,9 @@ interface LookupResult {
   rawOperator: string | null;
   normalizedOperator: string;
   telecomCircle: string;
+  numberType?: string;
   mnpStatus: string;
+  providerOrderId?: string | null;
   providerName: string;
   apiVersion: string;
   lookupMode: "DEMO" | "LIVE";
@@ -337,11 +339,21 @@ export default function SingleLookupPage() {
                     <p className="font-medium text-[var(--text-primary)] mt-0.5">{result.mnpStatus || "Not Available"}</p>
                   </div>
                   <div>
+                    <p className="text-[var(--text-secondary)]">Connection Type</p>
+                    <p className="font-medium text-[var(--text-primary)] mt-0.5">{result.numberType || "Not Available"}</p>
+                  </div>
+                  <div>
                     <p className="text-[var(--text-secondary)]">API Provider</p>
                     <p className="font-medium text-[var(--text-primary)] mt-0.5">
                       {result.providerName} ({result.apiVersion})
                     </p>
                   </div>
+                  {result.providerOrderId && (
+                    <div>
+                      <p className="text-[var(--text-secondary)]">Provider Order ID</p>
+                      <p className="font-mono font-medium text-[var(--text-primary)] mt-0.5">{result.providerOrderId}</p>
+                    </div>
+                  )}
                   <div>
                     <p className="text-[var(--text-secondary)]">Processing Time</p>
                     <p className="font-medium text-[var(--text-primary)] mt-0.5">

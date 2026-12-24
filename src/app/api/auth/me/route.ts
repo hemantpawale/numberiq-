@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getActiveDatayugeConfig } from "@/lib/verification-service";
+import { getActiveDatayugeConfig, getActiveProviderLabel } from "@/lib/verification-service";
 import { ROLE_PERMISSIONS } from "@/lib/rbac";
 
 export async function GET() {
@@ -17,6 +17,7 @@ export async function GET() {
       isEnabled: cfg.isEnabled,
       apiVersion: cfg.apiVersion,
       providerName: cfg.providerName,
+      label: getActiveProviderLabel(),
     },
   });
 }

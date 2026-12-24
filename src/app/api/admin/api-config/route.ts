@@ -4,13 +4,16 @@ import { requireApiAuth } from "@/lib/auth";
 import { createNotification, getDb, nowIso, writeAuditLog } from "@/lib/db";
 import { encryptSecret } from "@/lib/crypto";
 import { validateDatayugeBaseUrl } from "@/lib/datayuge";
+import { validateWay2ApiBaseUrl } from "@/lib/way2api";
+import { getActiveProviderName } from "@/lib/verification-service";
 import { PERMISSIONS } from "@/lib/rbac";
 
 const updateSchema = z.object({
-  apiVersion: z.enum(["V1", "V4"]),
+  providerName: z.enum(["datayuge", "way2api"]).default("datayuge"),
+  apiVersion: z.enum(["V1", "V4"]).default("V4"),
   baseUrl: z.string().url("Enter a valid HTTPS URL"),
   apiPath: z.string().max(255).optional().nullable(),
-  apiKey: z.string().max(255).optional().nullable(),
+  apiKey: z.string().max(512).optional().nullable(),
   httpMethod: z.enum(["GET", "POST"]).default("GET"),
   timeoutMs: z.number().int().min(3000).max(60000),
   maxConcurrency: z.number().int().min(1).max(20),
@@ -29,7 +32,14 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   const db = getDb();
-  const rows = db.prepare("SELECT * FROM provider_configurations ORDER BY api_type DESC").all() as Record<
+  const activeProvider = getActiveProviderName();
+  const activeJobsCount = (
+    db
+      .prepare("SELECT COUNT(*) as c FROM verification_jobs WHERE status IN ('PROCESSING', 'QUEUED')")
+      .get() as { c: number }
+  ).c;
+
+  const rows = db.prepare("SELECT * FROM provider_configurations ORDER BY api_type DESC, provider_name ASC").all() as Record<
     string,
     unknown
   >[];
@@ -56,13 +66,18 @@ export async function GET() {
     currency: r.currency,
     isEnabled: Boolean(r.is_enabled),
     demoMode: Boolean(r.demo_mode),
+    isActive: r.provider_name === activeProvider,
     lastHealthStatus: r.last_health_status,
     lastHealthMessage: r.last_health_message,
     lastHealthCheckAt: r.last_health_check_at,
     updatedAt: r.updated_at,
   }));
 
-  return NextResponse.json({ configs: sanitized });
+  return NextResponse.json({
+    activeProvider,
+    activeJobsCount,
+    configs: sanitized,
+  });
 }
 
 export async function PUT(req: Request) {
@@ -79,15 +94,38 @@ export async function PUT(req: Request) {
   }
 
   const d = parsed.data;
-  const hostCheck = validateDatayugeBaseUrl(d.baseUrl);
+  const db = getDb();
+  const currentActive = getActiveProviderName();
+  const switchingProvider = currentActive !== d.providerName;
+
+  // Prevent switching provider while a verification job is actively running or queued
+  if (switchingProvider) {
+    const runningCount = (
+      db
+        .prepare("SELECT COUNT(*) as c FROM verification_jobs WHERE status IN ('PROCESSING', 'QUEUED')")
+        .get() as { c: number }
+    ).c;
+    if (runningCount > 0) {
+      return NextResponse.json(
+        {
+          error: `Cannot switch active provider while ${runningCount} verification job(s) are running or queued. Wait for completion or cancel active jobs first.`,
+        },
+        { status: 409 }
+      );
+    }
+  }
+
+  const hostCheck =
+    d.providerName === "way2api"
+      ? validateWay2ApiBaseUrl(d.baseUrl)
+      : validateDatayugeBaseUrl(d.baseUrl);
   if (!hostCheck.valid) {
     return NextResponse.json({ error: hostCheck.error }, { status: 400 });
   }
 
-  const db = getDb();
   const existing = db
-    .prepare("SELECT api_key_encrypted, api_key_last4 FROM provider_configurations WHERE provider_name = 'datayuge'")
-    .get() as { api_key_encrypted: string | null; api_key_last4: string | null } | undefined;
+    .prepare("SELECT api_key_encrypted, api_key_last4 FROM provider_configurations WHERE provider_name = ?")
+    .get(d.providerName) as { api_key_encrypted: string | null; api_key_last4: string | null } | undefined;
 
   let encryptedKey = existing?.api_key_encrypted || null;
   let last4 = existing?.api_key_last4 || null;
@@ -100,56 +138,104 @@ export async function PUT(req: Request) {
   }
 
   const ts = nowIso();
+  const normalizedPath =
+    d.providerName === "way2api"
+      ? (d.apiPath?.trim() || "/api/v1/operator-circle/check")
+      : d.apiPath
+        ? d.apiPath.trim()
+        : null;
+  const normalizedMethod = d.providerName === "way2api" ? "POST" : d.httpMethod;
+  const normalizedVersion = d.providerName === "way2api" ? "V1" : d.apiVersion;
+
+  const hasRequiredCreds =
+    d.providerName === "way2api"
+      ? Boolean(encryptedKey)
+      : Boolean(encryptedKey && normalizedPath);
+
   const healthStatus = d.demoMode
     ? "DEMO_MODE"
-    : d.isEnabled && encryptedKey && d.apiPath
+    : d.isEnabled && hasRequiredCreds
       ? "CONFIGURED"
       : "NOT_CONFIGURED";
   const healthMessage = d.demoMode
-    ? "Running in Demo Mode. Live API requests are paused."
-    : d.isEnabled && encryptedKey && d.apiPath
-      ? "Live credentials saved. Run Connection Test to verify provider access."
-      : "Complete API Key and Account-Specific Path to enable Live Mode.";
+    ? `${d.providerName === "way2api" ? "Way2API" : "Datayuge"} running in Demo Mode. Live API requests are paused.`
+    : d.isEnabled && hasRequiredCreds
+      ? `Live credentials saved for ${d.providerName === "way2api" ? "Way2API" : "Datayuge"}. Run Connection Test to verify access.`
+      : d.providerName === "way2api"
+        ? "Enter your Way2API Bearer API key and enable Live Mode."
+        : "Complete Datayuge API Key and Account-Specific Path to enable Live Mode.";
 
-  db.prepare(`
-    UPDATE provider_configurations
-    SET api_version = ?, base_url = ?, api_path = ?, api_key_encrypted = ?, api_key_last4 = ?,
-        http_method = ?, timeout_ms = ?, max_concurrency = ?, rate_limit_per_minute = ?,
-        max_daily_requests = ?, max_monthly_requests = ?, retry_limit = ?, cache_duration_hours = ?,
-        estimated_cost_per_req = ?, is_enabled = ?, demo_mode = ?,
-        last_health_status = ?, last_health_message = ?, updated_by_user_id = ?, updated_at = ?
-    WHERE provider_name = 'datayuge'
-  `).run(
-    d.apiVersion,
-    d.baseUrl.replace(/\/+$/, ""),
-    d.apiPath ? d.apiPath.trim() : null,
-    encryptedKey,
-    last4,
-    d.httpMethod,
-    d.timeoutMs,
-    d.maxConcurrency,
-    d.rateLimitPerMinute,
-    d.maxDailyRequests,
-    d.maxMonthlyRequests,
-    d.retryLimit,
-    d.cacheDurationHours,
-    d.estimatedCostPerReq ?? 0,
-    d.isEnabled ? 1 : 0,
-    d.demoMode ? 1 : 0,
-    healthStatus,
-    healthMessage,
-    auth.user.id,
-    ts
-  );
+  const otherProvider = d.providerName === "way2api" ? "datayuge" : "way2api";
+
+  db.exec("BEGIN TRANSACTION;");
+  try {
+    // Save selected provider configuration independently
+    db.prepare(`
+      UPDATE provider_configurations
+      SET api_version = ?, base_url = ?, api_path = ?, api_key_encrypted = ?, api_key_last4 = ?,
+          http_method = ?, timeout_ms = ?, max_concurrency = ?, rate_limit_per_minute = ?,
+          max_daily_requests = ?, max_monthly_requests = ?, retry_limit = ?, cache_duration_hours = ?,
+          estimated_cost_per_req = ?, is_enabled = ?, demo_mode = ?,
+          last_health_status = ?, last_health_message = ?, updated_by_user_id = ?, updated_at = ?
+      WHERE provider_name = ?
+    `).run(
+      normalizedVersion,
+      d.baseUrl.replace(/\/+$/, ""),
+      normalizedPath,
+      encryptedKey,
+      last4,
+      normalizedMethod,
+      d.timeoutMs,
+      d.maxConcurrency,
+      d.rateLimitPerMinute,
+      d.maxDailyRequests,
+      d.maxMonthlyRequests,
+      d.retryLimit,
+      d.cacheDurationHours,
+      d.estimatedCostPerReq ?? 0,
+      d.isEnabled ? 1 : 0,
+      d.demoMode ? 1 : 0,
+      healthStatus,
+      healthMessage,
+      auth.user.id,
+      ts,
+      d.providerName
+    );
+
+    // Deactivate the other provider's active flag while preserving ALL its saved settings & credentials
+    db.prepare(`
+      UPDATE provider_configurations
+      SET is_enabled = 0, updated_at = ?
+      WHERE provider_name = ?
+    `).run(ts, otherProvider);
+
+    // Persist single active provider selection permanently
+    db.prepare(`
+      INSERT INTO application_settings (id, key, value_json, category, description, updated_at)
+      VALUES ('set_active_provider', 'active_operator_provider', ?, 'PROVIDER', 'Single active operator lookup provider (datayuge or way2api)', ?)
+      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+    `).run(JSON.stringify(d.providerName), ts);
+
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
 
   writeAuditLog({
     userId: auth.user.id,
     agencyId: auth.user.agencyId,
-    action: keyRotated ? "API_CREDENTIALS_ROTATED" : "API_CONFIG_UPDATED",
+    action: switchingProvider
+      ? "API_PROVIDER_SWITCHED"
+      : keyRotated
+        ? "API_CREDENTIALS_ROTATED"
+        : "API_CONFIG_UPDATED",
     resourceType: "PROVIDER_CONFIG",
-    resourceId: "datayuge",
+    resourceId: d.providerName,
     details: {
-      apiVersion: d.apiVersion,
+      providerName: d.providerName,
+      previousProvider: currentActive,
+      apiVersion: normalizedVersion,
       demoMode: d.demoMode,
       isEnabled: d.isEnabled,
       keyRotated,
@@ -161,13 +247,14 @@ export async function PUT(req: Request) {
     agencyId: auth.user.agencyId,
     type: "INFO",
     category: "API_CONFIG",
-    title: "API Configuration Updated",
-    message: `Datayuge ${d.apiVersion} updated (${d.demoMode ? "Demo Mode" : "Live Mode"}).`,
+    title: switchingProvider ? "Active Provider Switched" : "API Configuration Updated",
+    message: `${d.providerName === "way2api" ? "Way2API" : `Datayuge ${normalizedVersion}`} is now the active operator provider (${d.demoMode ? "Demo Mode" : "Live Mode"}).`,
     linkUrl: "/admin/api-config",
   });
 
   return NextResponse.json({
     ok: true,
+    activeProvider: d.providerName,
     healthStatus,
     healthMessage,
     apiKeyMasked: last4 ? `••••••••••••${last4}` : "Not Configured",

@@ -2,11 +2,39 @@
 
 import React, { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRound, ShieldCheck, Activity, Save, FlaskConical, Lock } from "lucide-react";
+import { KeyRound, ShieldCheck, Activity, Save, FlaskConical, Lock, AlertTriangle } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui/primitives";
 import { formatDateTime, getStatusBadgeClass } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
+
+type ProviderId = "datayuge" | "way2api";
+
+interface ProviderConfigDTO {
+  id: string;
+  providerName: string;
+  apiType: string;
+  apiVersion: string;
+  baseUrl: string;
+  apiPath: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  httpMethod: string;
+  timeoutMs: number;
+  maxConcurrency: number;
+  rateLimitPerMinute: number;
+  maxDailyRequests: number;
+  maxMonthlyRequests: number;
+  retryLimit: number;
+  cacheDurationHours: number;
+  estimatedCostPerReq: number;
+  isEnabled: boolean;
+  demoMode: boolean;
+  isActive: boolean;
+  lastHealthStatus: string;
+  lastHealthMessage: string | null;
+  lastHealthCheckAt: string | null;
+}
 
 export default function ApiConfigPage() {
   const { toast } = useToast();
@@ -21,8 +49,15 @@ export default function ApiConfigPage() {
     },
   });
 
-  const datayuge = (data?.configs || []).find((c: Record<string, unknown>) => c.providerName === "datayuge");
-  const hlr = (data?.configs || []).find((c: Record<string, unknown>) => c.providerName === "datayuge-hlr");
+  const configs = (data?.configs || []) as ProviderConfigDTO[];
+  const activeProviderFromDb = (data?.activeProvider || "datayuge") as ProviderId;
+  const activeJobsCount = Number(data?.activeJobsCount || 0);
+  const hlr = configs.find((c) => c.providerName === "datayuge-hlr");
+
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>("datayuge");
+  const [initialized, setInitialized] = useState(false);
+
+  const selectedConfig = configs.find((c) => c.providerName === selectedProvider);
 
   const [form, setForm] = useState({
     apiVersion: "V4",
@@ -45,28 +80,53 @@ export default function ApiConfigPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testNumber, setTestNumber] = useState("9876543210");
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; durationMs?: number } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    durationMs?: number;
+    numberType?: string;
+    orderId?: string | null;
+    charged?: boolean | null;
+  } | null>(null);
 
+  // Set dropdown initially to the persisted active provider
   useEffect(() => {
-    if (!datayuge) return;
+    if (!initialized && data?.activeProvider) {
+      setSelectedProvider(activeProviderFromDb);
+      setInitialized(true);
+    }
+  }, [data?.activeProvider, activeProviderFromDb, initialized]);
+
+  // Populate form fields dynamically whenever selected provider or fetched data changes
+  useEffect(() => {
+    if (!selectedConfig) return;
     setForm({
-      apiVersion: String(datayuge.apiVersion || "V4"),
-      baseUrl: String(datayuge.baseUrl || "https://api.datayuge.com"),
-      apiPath: String(datayuge.apiPath || ""),
+      apiVersion: selectedConfig.apiVersion || (selectedProvider === "way2api" ? "V1" : "V4"),
+      baseUrl:
+        selectedConfig.baseUrl ||
+        (selectedProvider === "way2api" ? "https://app.way2api.com" : "https://api.datayuge.com"),
+      apiPath:
+        selectedConfig.apiPath ||
+        (selectedProvider === "way2api" ? "/api/v1/operator-circle/check" : ""),
       apiKey: "",
-      httpMethod: String(datayuge.httpMethod || "GET"),
-      timeoutMs: Number(datayuge.timeoutMs || 30000),
-      maxConcurrency: Number(datayuge.maxConcurrency || 5),
-      rateLimitPerMinute: Number(datayuge.rateLimitPerMinute || 120),
-      maxDailyRequests: Number(datayuge.maxDailyRequests || 10000),
-      maxMonthlyRequests: Number(datayuge.maxMonthlyRequests || 250000),
-      retryLimit: Number(datayuge.retryLimit ?? 3),
-      cacheDurationHours: Number(datayuge.cacheDurationHours ?? 168),
-      estimatedCostPerReq: Number(datayuge.estimatedCostPerReq ?? 0),
-      isEnabled: Boolean(datayuge.isEnabled),
-      demoMode: Boolean(datayuge.demoMode),
+      httpMethod: selectedProvider === "way2api" ? "POST" : selectedConfig.httpMethod || "GET",
+      timeoutMs: Number(selectedConfig.timeoutMs || 30000),
+      maxConcurrency: Number(selectedConfig.maxConcurrency || (selectedProvider === "way2api" ? 3 : 5)),
+      rateLimitPerMinute: Number(
+        selectedConfig.rateLimitPerMinute || (selectedProvider === "way2api" ? 60 : 120)
+      ),
+      maxDailyRequests: Number(selectedConfig.maxDailyRequests || 10000),
+      maxMonthlyRequests: Number(
+        selectedConfig.maxMonthlyRequests || (selectedProvider === "way2api" ? 300000 : 250000)
+      ),
+      retryLimit: Number(selectedConfig.retryLimit ?? (selectedProvider === "way2api" ? 2 : 3)),
+      cacheDurationHours: Number(selectedConfig.cacheDurationHours ?? 168),
+      estimatedCostPerReq: Number(selectedConfig.estimatedCostPerReq ?? 0),
+      isEnabled: Boolean(selectedConfig.isEnabled),
+      demoMode: Boolean(selectedConfig.demoMode),
     });
-  }, [datayuge]);
+    setTestResult(null);
+  }, [selectedConfig, selectedProvider]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,6 +137,9 @@ export default function ApiConfigPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          providerName: selectedProvider,
+          httpMethod: selectedProvider === "way2api" ? "POST" : form.httpMethod,
+          apiVersion: selectedProvider === "way2api" ? "V1" : form.apiVersion,
           apiKey: form.apiKey.trim() || undefined,
           apiPath: form.apiPath.trim() || null,
         }),
@@ -87,7 +150,11 @@ export default function ApiConfigPage() {
         return;
       }
       setForm((prev) => ({ ...prev, apiKey: "" }));
-      toast({ type: "success", title: "Configuration saved", message: d.healthMessage });
+      toast({
+        type: "success",
+        title: `${selectedProvider === "way2api" ? "Way2API" : "Datayuge"} saved as active provider`,
+        message: d.healthMessage,
+      });
       void refetch();
       void refreshAuth();
     } finally {
@@ -102,13 +169,19 @@ export default function ApiConfigPage() {
       const res = await fetch("/api/admin/api-config/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ testNumber }),
+        body: JSON.stringify({
+          testNumber,
+          providerName: selectedProvider,
+        }),
       });
       const d = await res.json();
       setTestResult({
         ok: Boolean(d.ok),
         message: d.message || d.error || "Test completed",
         durationMs: d.durationMs,
+        numberType: d.numberType,
+        orderId: d.orderId,
+        charged: d.charged,
       });
       void refetch();
     } finally {
@@ -116,12 +189,24 @@ export default function ApiConfigPage() {
     }
   };
 
+  const isWay2Api = selectedProvider === "way2api";
+  const isSwitching = selectedProvider !== activeProviderFromDb;
+
   return (
     <AppShell>
       <PageHeader
         title="API Configuration"
-        description="Configure your official Datayuge Operator Detection API credentials securely on the backend."
+        description="Configure Datayuge or Way2API independently. Only one selected provider is active at a time across NumberIQ."
       />
+
+      {activeJobsCount > 0 && isSwitching && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 p-3.5 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>{activeJobsCount} verification job(s)</strong> are currently running or queued. Complete or cancel active jobs before switching the active provider.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <Card className="p-6 lg:col-span-8">
@@ -129,18 +214,45 @@ export default function ApiConfigPage() {
             <div className="flex items-center gap-2.5">
               <KeyRound className="w-5 h-5 text-[#2563EB]" />
               <div>
-                <h2 className="text-base font-semibold">Datayuge Operator Lookup API</h2>
+                <h2 className="text-base font-semibold">
+                  {isWay2Api ? "Way2API Operator & Circle API" : "Datayuge Operator Lookup API"}
+                </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
                   Encrypted at rest (AES-256-GCM). Credentials are never returned to the browser.
                 </p>
               </div>
             </div>
-            <Badge className={getStatusBadgeClass(String(datayuge?.lastHealthStatus || "DEMO"))}>
-              {String(datayuge?.lastHealthStatus || "DEMO_MODE")}
-            </Badge>
+            <div className="flex items-center gap-2">
+              {selectedProvider === activeProviderFromDb && (
+                <Badge className="bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
+                  Active Provider
+                </Badge>
+              )}
+              <Badge className={getStatusBadgeClass(String(selectedConfig?.lastHealthStatus || "DEMO_MODE"))}>
+                {String(selectedConfig?.lastHealthStatus || "DEMO_MODE")}
+              </Badge>
+            </div>
           </div>
 
           <form onSubmit={handleSave} className="space-y-4">
+            {/* Single Active Provider Dropdown */}
+            <div className="rounded-xl border border-blue-200/80 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 p-4">
+              <label htmlFor="api-provider-select" className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+                API Provider (Single Active Provider)
+              </label>
+              <Select
+                id="api-provider-select"
+                value={selectedProvider}
+                onChange={(e) => setSelectedProvider(e.target.value as ProviderId)}
+              >
+                <option value="datayuge">Datayuge (Operator Detection V4 / V1)</option>
+                <option value="way2api">Way2API (Operator & Circle — POST / Bearer)</option>
+              </Select>
+              <p className="text-[11px] text-[var(--text-secondary)] mt-1.5">
+                Both configurations are saved independently. Clicking <strong>Save Configuration</strong> activates only the selected provider without failover or duplicate API calls.
+              </p>
+            </div>
+
             {/* Mode Switch */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[var(--bg-surface-muted)] p-4">
               <label className="flex items-start gap-2.5 cursor-pointer">
@@ -153,7 +265,7 @@ export default function ApiConfigPage() {
                 <div>
                   <p className="text-xs font-semibold text-[var(--text-primary)]">Demo Mode</p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Uses deterministic simulated responses. Uncheck for real Live Datayuge requests.
+                    Uses simulated responses for {isWay2Api ? "Way2API" : "Datayuge"}. Uncheck for live API calls.
                   </p>
                 </div>
               </label>
@@ -167,58 +279,98 @@ export default function ApiConfigPage() {
                 <div>
                   <p className="text-xs font-semibold text-[var(--text-primary)]">Enable Live Provider</p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Allows backend worker to execute authorized calls to Datayuge.
+                    Activates live server-side calls for {isWay2Api ? "Way2API" : "Datayuge"}.
                   </p>
                 </div>
               </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium mb-1">API Version</label>
-                <Select value={form.apiVersion} onChange={(e) => setForm({ ...form, apiVersion: e.target.value })}>
-                  <option value="V4">V4 (Recommended — flat operator/circle)</option>
-                  <option value="V1">V1 (Wrapped success/data envelope)</option>
-                </Select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">HTTP Method</label>
-                <Select value={form.httpMethod} onChange={(e) => setForm({ ...form, httpMethod: e.target.value })}>
-                  <option value="GET">GET</option>
-                  <option value="POST">POST</option>
-                </Select>
-              </div>
-            </div>
+            {!isWay2Api ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">API Version</label>
+                    <Select value={form.apiVersion} onChange={(e) => setForm({ ...form, apiVersion: e.target.value })}>
+                      <option value="V4">V4 (Recommended — flat operator/circle)</option>
+                      <option value="V1">V1 (Wrapped success/data envelope)</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">HTTP Method</label>
+                    <Select value={form.httpMethod} onChange={(e) => setForm({ ...form, httpMethod: e.target.value })}>
+                      <option value="GET">GET</option>
+                      <option value="POST">POST</option>
+                    </Select>
+                  </div>
+                </div>
 
-            <div>
-              <label className="block text-xs font-medium mb-1">Base URL (SSRF-restricted to *.datayuge.com)</label>
-              <Input
-                required
-                value={form.baseUrl}
-                onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-                placeholder="https://api.datayuge.com"
-                className="font-mono text-xs"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Base URL (SSRF-restricted to *.datayuge.com)</label>
+                  <Input
+                    required
+                    value={form.baseUrl}
+                    onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+                    placeholder="https://api.datayuge.com"
+                    className="font-mono text-xs"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-medium mb-1">Account-Specific Endpoint Path</label>
-              <Input
-                value={form.apiPath}
-                onChange={(e) => setForm({ ...form, apiPath: e.target.value })}
-                placeholder="/v4/your-account-specific-path"
-                className="font-mono text-xs"
-              />
-              <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-                Datayuge assigns a unique endpoint path after subscription. Do not guess or invent a path.
-              </p>
-            </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Account-Specific Endpoint Path</label>
+                  <Input
+                    value={form.apiPath}
+                    onChange={(e) => setForm({ ...form, apiPath: e.target.value })}
+                    placeholder="/v4/your-account-specific-path"
+                    className="font-mono text-xs"
+                  />
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+                    Datayuge assigns a unique endpoint path after subscription. Do not guess or invent a path.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">HTTP Method</label>
+                    <Input disabled value="POST" className="font-mono text-xs" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium mb-1">Authentication</label>
+                    <Input disabled value="Bearer Token (Authorization: Bearer <API_KEY>)" className="text-xs" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Base URL (SSRF-restricted to *.way2api.com)</label>
+                    <Input
+                      required
+                      value={form.baseUrl}
+                      onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+                      placeholder="https://app.way2api.com"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Endpoint Path</label>
+                    <Input
+                      required
+                      value={form.apiPath}
+                      onChange={(e) => setForm({ ...form, apiPath: e.target.value })}
+                      placeholder="/api/v1/operator-circle/check"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
               <label className="block text-xs font-medium mb-1">
-                Datayuge API Key{" "}
+                {isWay2Api ? "Way2API Bearer API Key" : "Datayuge API Key"}{" "}
                 <span className="text-[var(--text-secondary)] font-normal">
-                  (Current: {String(datayuge?.apiKeyMasked || "Not Configured")})
+                  (Current: {String(selectedConfig?.apiKeyMasked || "Not Configured")})
                 </span>
               </label>
               <Input
@@ -250,7 +402,11 @@ export default function ApiConfigPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Requests / Min</label>
+                <Input type="number" value={form.rateLimitPerMinute} onChange={(e) => setForm({ ...form, rateLimitPerMinute: Number(e.target.value) })} />
+              </div>
               <div>
                 <label className="block text-xs font-medium mb-1">Retry Limit</label>
                 <Input type="number" value={form.retryLimit} onChange={(e) => setForm({ ...form, retryLimit: Number(e.target.value) })} />
@@ -266,7 +422,7 @@ export default function ApiConfigPage() {
             </div>
 
             <div className="pt-3 flex justify-end">
-              <Button type="submit" loading={saving}>
+              <Button type="submit" loading={saving} disabled={activeJobsCount > 0 && isSwitching}>
                 <Save className="w-4 h-4" /> Save Configuration
               </Button>
             </div>
@@ -278,10 +434,12 @@ export default function ApiConfigPage() {
           <Card className="p-5 space-y-4">
             <div className="flex items-center gap-2">
               <FlaskConical className="w-4 h-4 text-[#2563EB]" />
-              <h3 className="text-sm font-semibold">Test API Connection</h3>
+              <h3 className="text-sm font-semibold">
+                Test {isWay2Api ? "Way2API" : "Datayuge"} Connection
+              </h3>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Send a test lookup using a 10-digit Indian mobile number authorized for testing.
+              Tests only the currently selected provider using an authorized 10-digit Indian mobile number.
             </p>
             <Input
               value={testNumber}
@@ -294,18 +452,22 @@ export default function ApiConfigPage() {
             </Button>
             {testResult && (
               <div
-                className={`rounded-lg border p-3 text-xs ${
+                className={`rounded-lg border p-3 text-xs space-y-1 ${
                   testResult.ok
                     ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-900 dark:text-emerald-200"
                     : "bg-red-50 border-red-200 text-red-800 dark:bg-red-950/40 dark:border-red-900 dark:text-red-200"
                 }`}
               >
                 <p className="font-semibold">{testResult.ok ? "Test Passed" : "Test Failed"}</p>
-                <p className="mt-1">{testResult.message}</p>
+                <p>{testResult.message}</p>
+                {testResult.orderId && <p className="font-mono text-[11px]">Order ID: {testResult.orderId}</p>}
+                {typeof testResult.charged === "boolean" && (
+                  <p className="text-[11px]">Charged: {testResult.charged ? "Yes" : "No"}</p>
+                )}
               </div>
             )}
             <div className="pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
-              Last check: {formatDateTime(datayuge?.lastHealthCheckAt as string | null)}
+              Last check: {formatDateTime(selectedConfig?.lastHealthCheckAt || null)}
             </div>
           </Card>
 
@@ -320,7 +482,7 @@ export default function ApiConfigPage() {
               </Badge>
             </div>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Future-ready module for number assignment & network reachability. Per policy, HLR Lookup remains disabled until official credentials, coverage, and response docs are supplied.
+              Independent future-ready module for number assignment & network reachability. Disabled until official credentials are supplied.
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
               Status: {String(hlr?.lastHealthMessage || "Awaiting credentials.")}
@@ -332,10 +494,10 @@ export default function ApiConfigPage() {
               <ShieldCheck className="w-4 h-4 text-emerald-600" /> Security Controls
             </div>
             <ul className="list-disc pl-4 space-y-1">
-              <li>All Datayuge calls run strictly server-side</li>
-              <li>Hosts validated against approved Datayuge domain list</li>
-              <li>API keys never logged or included in exported reports</li>
-              <li>Circuit breaker protects against provider outages</li>
+              <li>Strictly single active provider (no failover or dual calls)</li>
+              <li>Hosts validated against approved provider allowlists</li>
+              <li>API keys encrypted at rest and never logged or exported</li>
+              <li>Switching locked while bulk verification jobs are running</li>
             </ul>
           </Card>
         </div>

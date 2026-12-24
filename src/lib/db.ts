@@ -531,12 +531,39 @@ function seedDefaults(db: DatabaseSync) {
       0, 0, 'NOT_CONFIGURED', 'HLR Lookup API credentials have not been configured.', ?, ?)
   `).run("cfg_datayuge_hlr", ts, ts);
 
+  // Seed Way2API Operator & Circle configuration (independent, inactive by default)
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_configurations (
+      id, provider_name, api_type, api_version, base_url, api_path, http_method,
+      timeout_ms, max_concurrency, rate_limit_per_minute, max_daily_requests, max_monthly_requests,
+      retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
+      is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
+    ) VALUES (?, 'way2api', 'OPERATOR_LOOKUP', 'V1', 'https://app.way2api.com', '/api/v1/operator-circle/check', 'POST',
+      30000, 3, 60, 10000, 300000, 2, 168, 0, 'INR',
+      0, 1, 'NOT_CONFIGURED', 'Way2API credentials have not been configured yet.', ?, ?)
+  `).run("cfg_way2api", ts, ts);
+
+  // Safe non-destructive schema migration for Way2API extra columns
+  const alterStatements = [
+    "ALTER TABLE verification_results ADD COLUMN number_type TEXT NOT NULL DEFAULT 'Not Available'",
+    "ALTER TABLE verification_results ADD COLUMN provider_order_id TEXT",
+    "ALTER TABLE verification_job_items ADD COLUMN number_type TEXT NOT NULL DEFAULT 'Not Available'",
+  ];
+  for (const stmt of alterStatements) {
+    try {
+      db.exec(stmt);
+    } catch {
+      // Column already exists
+    }
+  }
+
   // Seed default Application Settings
   const insertSetting = db.prepare(`
     INSERT OR IGNORE INTO application_settings (id, key, value_json, category, description, updated_at)
     VALUES (?, ?, ?, ?, ?, ?)
   `);
   insertSetting.run("set_brand", "brand_name", JSON.stringify("NumberIQ"), "GENERAL", "Platform display name", ts);
+  insertSetting.run("set_active_provider", "active_operator_provider", JSON.stringify("datayuge"), "PROVIDER", "Single active operator lookup provider (datayuge or way2api)", ts);
   insertSetting.run("set_retention", "data_retention_days", JSON.stringify(365), "COMPLIANCE", "Retention period for verification logs in days", ts);
   insertSetting.run("set_cache", "default_cache_hours", JSON.stringify(168), "VERIFICATION", "Reuse cached results within this window (hours)", ts);
   insertSetting.run("set_alerts", "quota_alert_threshold_pct", JSON.stringify(80), "ALERTS", "Alert admins when daily/monthly usage crosses percentage", ts);
