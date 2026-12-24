@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRound, ShieldCheck, Activity, Save, FlaskConical, Lock, AlertTriangle } from "lucide-react";
+import { KeyRound, ShieldCheck, Activity, Save, FlaskConical, Lock, AlertTriangle, Pencil, X } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui/primitives";
 import { formatDateTime, getStatusBadgeClass } from "@/lib/utils";
@@ -78,6 +78,7 @@ export default function ApiConfigPage() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testNumber, setTestNumber] = useState("9876543210");
   const [testResult, setTestResult] = useState<{
@@ -165,6 +166,7 @@ export default function ApiConfigPage() {
         return;
       }
       setForm((prev) => ({ ...prev, apiKey: "" }));
+      setIsEditing(false);
       toast({
         type: "success",
         title: `${selectedProvider === "way2api" ? "Way2API" : "Datayuge"} saved as active provider`,
@@ -237,7 +239,7 @@ export default function ApiConfigPage() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {selectedProvider === activeProviderFromDb && (
                 <Badge className="bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
                   Active Provider
@@ -246,9 +248,110 @@ export default function ApiConfigPage() {
               <Badge className={getStatusBadgeClass(String(selectedConfig?.lastHealthStatus || "DEMO_MODE"))}>
                 {String(selectedConfig?.lastHealthStatus || "DEMO_MODE")}
               </Badge>
+              {!isEditing ? (
+                <Button size="sm" variant="secondary" onClick={() => setIsEditing(true)}>
+                  <Pencil className="w-3.5 h-3.5" /> Edit Configuration
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setIsEditing(false);
+                    setSelectedProvider(activeProviderFromDb);
+                    setForm((prev) => ({ ...prev, apiKey: "" }));
+                  }}
+                >
+                  <X className="w-3.5 h-3.5" /> Cancel
+                </Button>
+              )}
             </div>
           </div>
 
+          {!isEditing ? (
+            <div className="space-y-5">
+              <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-surface-muted)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+                <Lock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <p>
+                  Configuration is <strong className="text-[var(--text-primary)]">locked in read-only mode</strong> to prevent accidental changes. Click <strong className="text-[var(--text-primary)]">Edit Configuration</strong> above to modify credentials, limits, or switch providers.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">Active Provider</p>
+                  <p className="text-sm font-semibold text-[var(--text-primary)] mt-1">
+                    {activeProviderFromDb === "way2api" ? "Way2API (Operator & Circle)" : `Datayuge (${selectedConfig?.apiVersion || "V4"})`}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">Mode & Status</p>
+                  <p className="text-sm font-semibold text-[var(--text-primary)] mt-1">
+                    {selectedConfig?.demoMode ? "Demo Mode (Simulated)" : selectedConfig?.isEnabled ? "Live Provider Enabled" : "Disabled / Not Configured"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">Base URL</p>
+                  <p className="font-mono font-medium text-[var(--text-primary)] mt-1 break-all">
+                    {selectedConfig?.baseUrl || (isWay2Api ? "https://app.way2api.com" : "https://api.datayuge.com")}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">Endpoint Path</p>
+                  <p className="font-mono font-medium text-[var(--text-primary)] mt-1 break-all">
+                    {selectedConfig?.apiPath || "Not Configured"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">API Key (Encrypted)</p>
+                  <p className="font-mono font-medium text-[var(--text-primary)] mt-1">
+                    {selectedConfig?.apiKeyMasked || "Not Configured"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                  <p className="text-[var(--text-secondary)]">HTTP Method / Auth</p>
+                  <p className="font-medium text-[var(--text-primary)] mt-1">
+                    {isWay2Api ? "POST · Bearer Token" : `${selectedConfig?.httpMethod || "GET"} · Query API Key`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[var(--border-subtle)] text-xs">
+                <div>
+                  <p className="text-[var(--text-secondary)]">Timeout</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.timeoutMs ?? 30000} ms</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Max Parallel</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.maxConcurrency ?? (isWay2Api ? 3 : 5)}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Daily Limit</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.maxDailyRequests ?? 10000}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Monthly Limit</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.maxMonthlyRequests ?? (isWay2Api ? 300000 : 250000)}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Requests / Min</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.rateLimitPerMinute ?? (isWay2Api ? 60 : 120)}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Retry Limit</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.retryLimit ?? (isWay2Api ? 2 : 3)}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Cache Hours</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.cacheDurationHours ?? 168}</p>
+                </div>
+                <div>
+                  <p className="text-[var(--text-secondary)]">Est. Cost / Req</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">₹{selectedConfig?.estimatedCostPerReq ?? 0}</p>
+                </div>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={handleSave} className="space-y-4">
             {/* Single Active Provider Dropdown */}
             <div className="rounded-xl border border-blue-200/80 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 p-4">
@@ -436,12 +539,24 @@ export default function ApiConfigPage() {
               </div>
             </div>
 
-            <div className="pt-3 flex justify-end">
+            <div className="pt-3 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setIsEditing(false);
+                  setSelectedProvider(activeProviderFromDb);
+                  setForm((prev) => ({ ...prev, apiKey: "" }));
+                }}
+              >
+                Cancel
+              </Button>
               <Button type="submit" loading={saving} disabled={activeJobsCount > 0 && isSwitching}>
                 <Save className="w-4 h-4" /> Save Configuration
               </Button>
             </div>
           </form>
+          )}
         </Card>
 
         {/* Connection Test & HLR Status */}
