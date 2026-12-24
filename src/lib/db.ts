@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
+import { encryptSecret } from "./crypto";
 import { PERMISSIONS, ROLE_LABELS, type RoleName } from "./rbac";
 
 const DB_DIR = path.resolve(process.cwd(), "data");
@@ -508,17 +509,50 @@ function seedDefaults(db: DatabaseSync) {
     );
   }
 
+  // Resolve optional env-driven provider bootstrap (prevents Live -> Demo reset on ephemeral hosts like Render Free)
+  const envActiveProvider =
+    (process.env.ACTIVE_OPERATOR_PROVIDER || "").toLowerCase() === "way2api"
+      ? "way2api"
+      : "datayuge";
+  const envDemoMode = (process.env.DEMO_MODE || "true").toLowerCase() !== "false";
+  const envWay2ApiKey = (process.env.WAY2API_API_KEY || "").trim();
+  const envWay2ApiKeyEnc = envWay2ApiKey ? encryptSecret(envWay2ApiKey) : null;
+  const envWay2ApiLast4 = envWay2ApiKey ? envWay2ApiKey.slice(-4) : null;
+  const envWay2ApiLive = !envDemoMode && envActiveProvider === "way2api" && Boolean(envWay2ApiKey);
+
+  const envDatayugeKey = (process.env.DATAYUGE_API_KEY || "").trim();
+  const envDatayugeKeyEnc = envDatayugeKey ? encryptSecret(envDatayugeKey) : null;
+  const envDatayugeLast4 = envDatayugeKey ? envDatayugeKey.slice(-4) : null;
+  const envDatayugePath = (process.env.DATAYUGE_API_PATH || "").trim() || null;
+  const envDatayugeLive =
+    !envDemoMode && envActiveProvider === "datayuge" && Boolean(envDatayugeKey && envDatayugePath);
+
   // Seed Provider Configurations (Datayuge Operator Lookup + HLR Not Configured)
   db.prepare(`
     INSERT OR IGNORE INTO provider_configurations (
-      id, provider_name, api_type, api_version, base_url, api_path, http_method,
+      id, provider_name, api_type, api_version, base_url, api_path, api_key_encrypted, api_key_last4, http_method,
       timeout_ms, max_concurrency, rate_limit_per_minute, max_daily_requests, max_monthly_requests,
       retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
       is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
-    ) VALUES (?, 'datayuge', 'OPERATOR_LOOKUP', 'V4', 'https://api.datayuge.com', ?, 'GET',
+    ) VALUES (?, 'datayuge', 'OPERATOR_LOOKUP', ?, ?, ?, ?, ?, 'GET',
       30000, 5, 120, 10000, 250000, 3, 168, 0, 'INR',
-      0, 1, 'DEMO_MODE', 'Running in Demo Mode. Configure Datayuge API key and account-specific path to enable Live Mode.', ?, ?)
-  `).run("cfg_datayuge", process.env.DATAYUGE_API_PATH || null, ts, ts);
+      ?, ?, ?, ?, ?, ?)
+  `).run(
+    "cfg_datayuge",
+    (process.env.DATAYUGE_API_VERSION || "V4").toUpperCase() === "V1" ? "V1" : "V4",
+    process.env.DATAYUGE_BASE_URL || "https://api.datayuge.com",
+    envDatayugePath,
+    envDatayugeKeyEnc,
+    envDatayugeLast4,
+    envDatayugeLive ? 1 : 0,
+    envDatayugeLive ? 0 : 1,
+    envDatayugeLive ? "CONFIGURED" : "DEMO_MODE",
+    envDatayugeLive
+      ? "Loaded from environment variables. Live Mode enabled."
+      : "Running in Demo Mode. Configure Datayuge API key and account-specific path to enable Live Mode.",
+    ts,
+    ts
+  );
 
   db.prepare(`
     INSERT OR IGNORE INTO provider_configurations (
@@ -531,17 +565,31 @@ function seedDefaults(db: DatabaseSync) {
       0, 0, 'NOT_CONFIGURED', 'HLR Lookup API credentials have not been configured.', ?, ?)
   `).run("cfg_datayuge_hlr", ts, ts);
 
-  // Seed Way2API Operator & Circle configuration (independent, inactive by default)
+  // Seed Way2API Operator & Circle configuration (independent)
   db.prepare(`
     INSERT OR IGNORE INTO provider_configurations (
-      id, provider_name, api_type, api_version, base_url, api_path, http_method,
+      id, provider_name, api_type, api_version, base_url, api_path, api_key_encrypted, api_key_last4, http_method,
       timeout_ms, max_concurrency, rate_limit_per_minute, max_daily_requests, max_monthly_requests,
       retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
       is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
-    ) VALUES (?, 'way2api', 'OPERATOR_LOOKUP', 'V1', 'https://app.way2api.com', '/api/v1/operator-circle/check', 'POST',
+    ) VALUES (?, 'way2api', 'OPERATOR_LOOKUP', 'V1', ?, ?, ?, ?, 'POST',
       30000, 3, 60, 10000, 300000, 2, 168, 0, 'INR',
-      0, 1, 'NOT_CONFIGURED', 'Way2API credentials have not been configured yet.', ?, ?)
-  `).run("cfg_way2api", ts, ts);
+      ?, ?, ?, ?, ?, ?)
+  `).run(
+    "cfg_way2api",
+    process.env.WAY2API_BASE_URL || "https://app.way2api.com",
+    process.env.WAY2API_API_PATH || "/api/v1/operator-circle/check",
+    envWay2ApiKeyEnc,
+    envWay2ApiLast4,
+    envWay2ApiLive ? 1 : 0,
+    envWay2ApiLive ? 0 : 1,
+    envWay2ApiLive ? "CONFIGURED" : "NOT_CONFIGURED",
+    envWay2ApiLive
+      ? "Loaded from environment variables. Way2API Live Mode enabled."
+      : "Way2API credentials have not been configured yet.",
+    ts,
+    ts
+  );
 
   // Safe non-destructive schema migration for Way2API extra columns
   const alterStatements = [
@@ -563,7 +611,7 @@ function seedDefaults(db: DatabaseSync) {
     VALUES (?, ?, ?, ?, ?, ?)
   `);
   insertSetting.run("set_brand", "brand_name", JSON.stringify("NumberIQ"), "GENERAL", "Platform display name", ts);
-  insertSetting.run("set_active_provider", "active_operator_provider", JSON.stringify("datayuge"), "PROVIDER", "Single active operator lookup provider (datayuge or way2api)", ts);
+  insertSetting.run("set_active_provider", "active_operator_provider", JSON.stringify(envActiveProvider), "PROVIDER", "Single active operator lookup provider (datayuge or way2api)", ts);
   insertSetting.run("set_retention", "data_retention_days", JSON.stringify(365), "COMPLIANCE", "Retention period for verification logs in days", ts);
   insertSetting.run("set_cache", "default_cache_hours", JSON.stringify(168), "VERIFICATION", "Reuse cached results within this window (hours)", ts);
   insertSetting.run("set_alerts", "quota_alert_threshold_pct", JSON.stringify(80), "ALERTS", "Alert admins when daily/monthly usage crosses percentage", ts);
