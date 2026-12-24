@@ -99,32 +99,47 @@ export default function ApiConfigPage() {
 
   // Populate form fields dynamically whenever selected provider or fetched data changes
   useEffect(() => {
-    if (!selectedConfig) return;
-    setForm({
-      apiVersion: selectedConfig.apiVersion || (selectedProvider === "way2api" ? "V1" : "V4"),
-      baseUrl:
-        selectedConfig.baseUrl ||
-        (selectedProvider === "way2api" ? "https://app.way2api.com" : "https://api.datayuge.com"),
-      apiPath:
-        selectedConfig.apiPath ||
-        (selectedProvider === "way2api" ? "/api/v1/operator-circle/check" : ""),
-      apiKey: "",
-      httpMethod: selectedProvider === "way2api" ? "POST" : selectedConfig.httpMethod || "GET",
-      timeoutMs: Number(selectedConfig.timeoutMs || 30000),
-      maxConcurrency: Number(selectedConfig.maxConcurrency || (selectedProvider === "way2api" ? 3 : 5)),
-      rateLimitPerMinute: Number(
-        selectedConfig.rateLimitPerMinute || (selectedProvider === "way2api" ? 60 : 120)
-      ),
-      maxDailyRequests: Number(selectedConfig.maxDailyRequests || 10000),
-      maxMonthlyRequests: Number(
-        selectedConfig.maxMonthlyRequests || (selectedProvider === "way2api" ? 300000 : 250000)
-      ),
-      retryLimit: Number(selectedConfig.retryLimit ?? (selectedProvider === "way2api" ? 2 : 3)),
-      cacheDurationHours: Number(selectedConfig.cacheDurationHours ?? 168),
-      estimatedCostPerReq: Number(selectedConfig.estimatedCostPerReq ?? 0),
-      isEnabled: Boolean(selectedConfig.isEnabled),
-      demoMode: Boolean(selectedConfig.demoMode),
-    });
+    if (selectedProvider === "way2api") {
+      setForm({
+        apiVersion: "V1",
+        baseUrl: selectedConfig?.baseUrl?.includes("way2api.com")
+          ? selectedConfig.baseUrl
+          : "https://app.way2api.com",
+        apiPath: selectedConfig?.apiPath || "/api/v1/operator-circle/check",
+        apiKey: "",
+        httpMethod: "POST",
+        timeoutMs: Number(selectedConfig?.timeoutMs || 30000),
+        maxConcurrency: Number(selectedConfig?.maxConcurrency || 3),
+        rateLimitPerMinute: Number(selectedConfig?.rateLimitPerMinute || 60),
+        maxDailyRequests: Number(selectedConfig?.maxDailyRequests || 10000),
+        maxMonthlyRequests: Number(selectedConfig?.maxMonthlyRequests || 300000),
+        retryLimit: Number(selectedConfig?.retryLimit ?? 2),
+        cacheDurationHours: Number(selectedConfig?.cacheDurationHours ?? 168),
+        estimatedCostPerReq: Number(selectedConfig?.estimatedCostPerReq ?? 0),
+        isEnabled: Boolean(selectedConfig?.isEnabled),
+        demoMode: selectedConfig ? Boolean(selectedConfig.demoMode) : true,
+      });
+    } else {
+      setForm({
+        apiVersion: selectedConfig?.apiVersion || "V4",
+        baseUrl: selectedConfig?.baseUrl?.includes("datayuge.com")
+          ? selectedConfig.baseUrl
+          : "https://api.datayuge.com",
+        apiPath: selectedConfig?.apiPath || "",
+        apiKey: "",
+        httpMethod: selectedConfig?.httpMethod || "GET",
+        timeoutMs: Number(selectedConfig?.timeoutMs || 30000),
+        maxConcurrency: Number(selectedConfig?.maxConcurrency || 5),
+        rateLimitPerMinute: Number(selectedConfig?.rateLimitPerMinute || 120),
+        maxDailyRequests: Number(selectedConfig?.maxDailyRequests || 10000),
+        maxMonthlyRequests: Number(selectedConfig?.maxMonthlyRequests || 250000),
+        retryLimit: Number(selectedConfig?.retryLimit ?? 3),
+        cacheDurationHours: Number(selectedConfig?.cacheDurationHours ?? 168),
+        estimatedCostPerReq: Number(selectedConfig?.estimatedCostPerReq ?? 0),
+        isEnabled: Boolean(selectedConfig?.isEnabled),
+        demoMode: selectedConfig ? Boolean(selectedConfig.demoMode) : true,
+      });
+    }
     setTestResult(null);
   }, [selectedConfig, selectedProvider]);
 
