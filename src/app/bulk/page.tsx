@@ -951,7 +951,7 @@ export default function BulkVerificationPage() {
                   </p>
                 </div>
                 <Badge className={summary.estimatedMode === "DEMO" ? getStatusBadgeClass("DEMO") : getStatusBadgeClass("SUCCESS")}>
-                  {summary.estimatedMode === "DEMO" ? "Demo Mode" : "Live Datayuge API"}
+                  {summary.estimatedMode === "DEMO" ? "Demo Mode" : "Live API"}
                 </Badge>
               </div>
 

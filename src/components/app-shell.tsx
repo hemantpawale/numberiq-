@@ -211,10 +211,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop Sidebar */}
+      {/* Desktop Fixed Full-Height Sidebar (zero gap at any scroll position) */}
       <aside
         className={cn(
-          "hidden lg:block sticky top-0 h-screen shrink-0 transition-[width] duration-200 z-30",
+          "hidden lg:block fixed inset-y-0 left-0 h-screen transition-[width] duration-200 z-30",
           collapsed ? "w-16" : "w-64"
         )}
       >
@@ -301,7 +301,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0 transition-[margin] duration-200",
+          collapsed ? "lg:ml-16" : "lg:ml-64"
+        )}
+      >
         {/* Sticky Top Navbar */}
         <header className="sticky top-0 z-20 h-16 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0 flex-1">
