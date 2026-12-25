@@ -25,32 +25,39 @@ export interface ExportRow {
 }
 
 const REPORT_HEADERS = [
-  "Customer Reference",
-  "Customer Name",
-  "Original Mobile Number",
-  "Normalized Mobile Number",
-  "Current Operator",
-  "Raw Provider Operator",
-  "Telecom Circle",
-  "MNP Status",
-  "Format Validity",
-  "Verification Status",
-  "Lookup Mode",
-  "Error Reason",
-  "API Provider",
-  "Processing Time (ms)",
-  "Verified Date",
-  "Verified Time",
+  "Sr. No.",
+  "Company Name",
+  "Mobile No.",
+  "Operator",
 ];
 
-function splitDateTime(iso: string | null | undefined): { date: string; time: string } {
-  if (!iso) return { date: "Not Available", time: "Not Available" };
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return { date: "Not Available", time: "Not Available" };
-  return {
-    date: d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
-    time: d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }),
+function extractFourCols(r: ExportRow, idx: number): [string, string, string, string] {
+  const extra = r.extra || {};
+  const findExtra = (patterns: RegExp[]) => {
+    for (const [k, v] of Object.entries(extra)) {
+      if (patterns.some((re) => re.test(k.trim()))) {
+        const s = String(v ?? "").trim();
+        if (s) return s;
+      }
+    }
+    return "";
   };
+  const srNo = findExtra([/^sr\.?\s*no\.?$/i, /^s\.?\s*no\.?$/i, /^serial/i]) || String(idx + 1);
+  const company =
+    findExtra([/company\s*name/i, /^company$/i, /organization/i, /business\s*name/i, /customer\s*name/i]) ||
+    r.customerName ||
+    "";
+  const mobile =
+    findExtra([/^mobile\s*no\.?$/i, /mobile\s*number/i, /^mobile$/i, /phone\s*number/i]) ||
+    r.originalNumber ||
+    "";
+  const op = (r.currentOperator || "").trim() || "Unknown";
+  return [
+    sanitizeSpreadsheetCell(srNo),
+    sanitizeSpreadsheetCell(company),
+    /^[=@\t\r]/.test(mobile) ? `'${mobile}` : mobile,
+    sanitizeSpreadsheetCell(op),
+  ];
 }
 
 export async function generateReportFile(params: {
@@ -78,74 +85,29 @@ export async function generateReportFile(params: {
   const fileName = `${reportCode}.${ext}`;
   const storagePath = path.join(reportsDir, fileName);
 
-  // Collect extra original columns from uploaded spreadsheet data if present
-  const extraColsSet = new Set<string>();
-  for (const r of params.rows) {
-    if (r.extra) {
-      for (const k of Object.keys(r.extra)) {
-        extraColsSet.add(k);
-      }
-    }
-  }
-  const extraCols = Array.from(extraColsSet).slice(0, 20);
-
   if (params.format === "JSON") {
-    const data = params.rows.map((r) => {
-      const dt = splitDateTime(r.verifiedAt);
+    const data = params.rows.map((r, idx) => {
+      const [srNo, companyName, mobileNo, operator] = extractFourCols(r, idx);
       return {
-        customerRef: r.customerRef || "Not Available",
-        customerName: r.customerName || "Not Available",
-        originalNumber: r.originalNumber,
-        normalizedNumber: r.normalizedNumber || "Not Available",
-        currentOperator: r.currentOperator || "Not Available",
-        rawOperator: r.rawOperator || "Not Available",
-        telecomCircle: r.telecomCircle || "Not Available",
-        mnpStatus: r.mnpStatus || "Not Available",
-        formatValid: r.formatValid ? "Valid" : "Invalid",
-        status: r.status,
-        lookupMode: r.lookupMode || "DEMO",
-        errorReason: r.errorReason || "",
-        apiProvider: r.providerName || "Not Available",
-        processingMs: r.processingMs ?? null,
-        verifiedDate: dt.date,
-        verifiedTime: dt.time,
-        ...(r.extra || {}),
+        "Sr. No.": srNo,
+        "Company Name": companyName,
+        "Mobile No.": mobileNo,
+        Operator: operator,
       };
     });
     fs.writeFileSync(storagePath, JSON.stringify({ reportCode, generatedAt: nowIso(), rows: data }, null, 2), "utf8");
   } else if (params.format === "CSV") {
-    const headers = [...REPORT_HEADERS, ...extraCols];
     const escapeCsv = (val: unknown) => {
-      const safe = sanitizeSpreadsheetCell(val);
+      const safe = String(val ?? "");
       if (/[",\n\r]/.test(safe)) {
         return `"${safe.replace(/"/g, '""')}"`;
       }
       return safe;
     };
-    const lines = [headers.map(escapeCsv).join(",")];
-    for (const r of params.rows) {
-      const dt = splitDateTime(r.verifiedAt);
-      const base = [
-        r.customerRef || "",
-        r.customerName || "",
-        r.originalNumber,
-        r.normalizedNumber || "Not Available",
-        r.currentOperator || "Not Available",
-        r.rawOperator || "Not Available",
-        r.telecomCircle || "Not Available",
-        r.mnpStatus || "Not Available",
-        r.formatValid ? "Valid" : "Invalid",
-        r.status,
-        r.lookupMode || "DEMO",
-        r.errorReason || "",
-        r.providerName || "Not Available",
-        r.processingMs ?? "",
-        dt.date,
-        dt.time,
-      ];
-      const extras = extraCols.map((c) => r.extra?.[c] ?? "");
-      lines.push([...base, ...extras].map(escapeCsv).join(","));
-    }
+    const lines = [REPORT_HEADERS.map(escapeCsv).join(",")];
+    params.rows.forEach((r, idx) => {
+      lines.push(extractFourCols(r, idx).map(escapeCsv).join(","));
+    });
     fs.writeFileSync(storagePath, "\uFEFF" + lines.join("\r\n"), "utf8");
   } else {
     const wb = new ExcelJS.Workbook();
@@ -155,65 +117,38 @@ export async function generateReportFile(params: {
       views: [{ state: "frozen", ySplit: 1 }],
     });
 
-    const headers = [...REPORT_HEADERS, ...extraCols];
-    const headerRow = ws.addRow(headers);
-    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
-    headerRow.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF07192E" },
-    };
+    ws.columns = [
+      { header: "Sr. No.", key: "srNo", width: 10 },
+      { header: "Company Name", key: "companyName", width: 30 },
+      { header: "Mobile No.", key: "mobileNo", width: 22 },
+      { header: "Operator", key: "operator", width: 24 },
+    ];
+    const headerRow = ws.getRow(1);
     headerRow.height = 24;
-    headerRow.alignment = { vertical: "middle", horizontal: "left" };
-
-    for (const r of params.rows) {
-      const dt = splitDateTime(r.verifiedAt);
-      const rowValues = [
-        sanitizeSpreadsheetCell(r.customerRef || ""),
-        sanitizeSpreadsheetCell(r.customerName || ""),
-        sanitizeSpreadsheetCell(r.originalNumber),
-        sanitizeSpreadsheetCell(r.normalizedNumber || "Not Available"),
-        sanitizeSpreadsheetCell(r.currentOperator || "Not Available"),
-        sanitizeSpreadsheetCell(r.rawOperator || "Not Available"),
-        sanitizeSpreadsheetCell(r.telecomCircle || "Not Available"),
-        sanitizeSpreadsheetCell(r.mnpStatus || "Not Available"),
-        r.formatValid ? "Valid" : "Invalid",
-        r.status,
-        r.lookupMode || "DEMO",
-        sanitizeSpreadsheetCell(r.errorReason || ""),
-        sanitizeSpreadsheetCell(r.providerName || "Not Available"),
-        r.processingMs ?? "",
-        dt.date,
-        dt.time,
-        ...extraCols.map((c) => sanitizeSpreadsheetCell(r.extra?.[c] ?? "")),
-      ];
-      ws.addRow(rowValues);
-    }
-
-    ws.columns.forEach((col, idx) => {
-      col.width = idx === 2 || idx === 3 ? 22 : idx === 11 ? 30 : 18;
+    headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FF07192E" },
+      };
+      cell.alignment = { vertical: "middle", horizontal: colNumber === 1 ? "center" : "left" };
     });
 
-    // Summary sheet
-    const summaryWs = wb.addWorksheet("Summary");
-    const total = params.rows.length;
-    const succeeded = params.rows.filter((r) => ["SUCCESS", "CACHED"].includes(r.status)).length;
-    const failed = params.rows.filter((r) => r.status === "FAILED").length;
-    const invalid = params.rows.filter((r) => r.status === "INVALID").length;
-    const duplicates = params.rows.filter((r) => r.status === "DUPLICATE").length;
+    ws.getColumn(3).numFmt = "@";
 
-    summaryWs.addRow(["NumberIQ Verification Report Summary"]).font = { bold: true, size: 14 };
-    summaryWs.addRow(["Report Code", reportCode]);
-    summaryWs.addRow(["Report Name", params.name]);
-    summaryWs.addRow(["Generated At", new Date().toISOString()]);
-    summaryWs.addRow([]);
-    summaryWs.addRow(["Metric", "Count"]).font = { bold: true };
-    summaryWs.addRow(["Total Records", total]);
-    summaryWs.addRow(["Successful / Cached", succeeded]);
-    summaryWs.addRow(["Failed", failed]);
-    summaryWs.addRow(["Invalid Format", invalid]);
-    summaryWs.addRow(["Duplicates", duplicates]);
-    summaryWs.columns = [{ width: 28 }, { width: 24 }];
+    params.rows.forEach((r, idx) => {
+      const [srNo, companyName, mobileNo, operator] = extractFourCols(r, idx);
+      const row = ws.addRow({ srNo, companyName, mobileNo, operator });
+      row.height = 20;
+      row.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
+      row.getCell(2).alignment = { vertical: "middle", horizontal: "left" };
+      const mobileCell = row.getCell(3);
+      mobileCell.value = mobileNo;
+      mobileCell.numFmt = "@";
+      mobileCell.alignment = { vertical: "middle", horizontal: "left" };
+      row.getCell(4).alignment = { vertical: "middle", horizontal: "left" };
+    });
 
     await wb.xlsx.writeFile(storagePath);
   }

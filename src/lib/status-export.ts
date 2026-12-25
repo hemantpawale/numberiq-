@@ -197,3 +197,37 @@ export async function buildStatusWiseZipBuffer(
   const zipBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   return Buffer.from(zipBuf);
 }
+
+/**
+ * Generates a UTF-8 CSV buffer with STRICTLY these 4 columns in exact order:
+ * Sr. No., Company Name, Mobile No., Operator
+ */
+export function buildFourColumnCsvBuffer(items: JobExportItem[]): Buffer {
+  const escapeCsv = (val: string) => {
+    if (/[",\n\r]/.test(val)) {
+      return `"${val.replace(/"/g, '""')}"`;
+    }
+    return val;
+  };
+  const lines = ["Sr. No.,Company Name,Mobile No.,Operator"];
+  for (const item of items) {
+    const m = extractMandatoryRow(item);
+    lines.push([m.srNo, m.companyName, m.mobileNo, m.operator].map(escapeCsv).join(","));
+  }
+  return Buffer.from("\uFEFF" + lines.join("\r\n"), "utf8");
+}
+
+export async function buildStatusWiseCsvZipBuffer(
+  items: JobExportItem[],
+  statusKeys: ExportStatusKey[]
+): Promise<Buffer> {
+  const zip = new JSZip();
+  for (const key of statusKeys) {
+    const filtered = items.filter((it) => itemMatchesStatus(it, key));
+    if (filtered.length === 0) continue;
+    const csvName = EXPORT_FILENAMES[key].replace(/\.xlsx$/i, ".csv");
+    zip.file(csvName, buildFourColumnCsvBuffer(filtered));
+  }
+  const zipBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  return Buffer.from(zipBuf);
+}
