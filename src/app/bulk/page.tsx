@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui/primitives";
+import { StatusDownloadMenu } from "@/components/status-download-menu";
 import {
   formatBytes,
   formatDateTime,
@@ -392,46 +393,55 @@ export default function BulkVerificationPage() {
 
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {[
-              { label: "Total", value: liveProgress.totalRecords },
-              { label: "Processed", value: liveProgress.processedRecords },
-              { label: "Successful", value: liveProgress.successRecords, color: "text-emerald-600" },
-              { label: "Failed", value: liveProgress.failedRecords, color: "text-red-600" },
-              { label: "Pending", value: liveProgress.pendingRecords, color: "text-blue-600" },
-              { label: "Invalid", value: liveProgress.invalidRecords, color: "text-amber-600" },
-              { label: "Duplicates", value: liveProgress.duplicateRecords, color: "text-slate-600" },
-            ].map((m) => (
-              <div key={m.label} className="rounded-lg border border-[var(--border-subtle)] p-3 text-center">
-                <p className="text-[11px] text-[var(--text-secondary)]">{m.label}</p>
-                <p className={`text-lg font-bold mt-0.5 ${m.color || "text-[var(--text-primary)]"}`}>
-                  {formatNumber(m.value)}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap gap-2 pt-3 border-t border-[var(--border-subtle)]">
-            {jobReports.map((r) => {
-              const isOriginal = r.name.toLowerCase().includes("original format");
+              { label: "Total", value: liveProgress.totalRecords, filter: "" },
+              { label: "Processed", value: liveProgress.processedRecords, filter: null },
+              { label: "Successful", value: liveProgress.successRecords, color: "text-emerald-600", filter: "SUCCESS" },
+              { label: "Failed", value: liveProgress.failedRecords, color: "text-red-600", filter: "FAILED" },
+              { label: "Pending", value: liveProgress.pendingRecords, color: "text-blue-600", filter: "PENDING" },
+              { label: "Invalid", value: liveProgress.invalidRecords, color: "text-amber-600", filter: "INVALID" },
+              { label: "Duplicates", value: liveProgress.duplicateRecords, color: "text-slate-600", filter: "DUPLICATE" },
+            ].map((m) => {
+              const isClickable = m.filter !== null;
+              const isActive = m.filter !== null && statusFilter === m.filter;
               return (
-                <a key={r.id} href={`/api/reports/${r.id}/download`}>
-                  <Button
-                    size="sm"
-                    variant={isOriginal ? "primary" : r.format === "XLSX" ? "secondary" : "outline"}
-                  >
-                    <Download className="w-4 h-4" />
-                    {isOriginal ? "Updated Original Excel" : `Download ${r.format}`}
-                  </Button>
-                </a>
+                <button
+                  key={m.label}
+                  type="button"
+                  disabled={!isClickable}
+                  onClick={() => {
+                    if (m.filter === null) return;
+                    setStatusFilter(m.filter);
+                    setResultsPage(1);
+                  }}
+                  className={`rounded-xl border p-3 text-center transition-all ${
+                    isClickable ? "cursor-pointer hover:border-[#2563EB]/60" : "cursor-default"
+                  } ${
+                    isActive
+                      ? "border-[#2563EB] bg-blue-50/60 dark:bg-blue-950/30 ring-2 ring-blue-500/20"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  }`}
+                >
+                  <p className="text-[11px] text-[var(--text-secondary)]">{m.label}</p>
+                  <p className={`text-lg font-bold mt-0.5 ${m.color || "text-[var(--text-primary)]"}`}>
+                    {formatNumber(m.value)}
+                  </p>
+                </button>
               );
             })}
-            {liveProgress.status === "COMPLETED" && jobReports.length === 0 && (
-              <Link href="/reports">
-                <Button size="sm">
-                  <FileSpreadsheet className="w-4 h-4" />
-                  Download Generated Reports
-                </Button>
-              </Link>
-            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[var(--border-subtle)]">
+            <StatusDownloadMenu
+              jobId={liveProgress.jobId}
+              counts={{
+                total: liveProgress.totalRecords,
+                success: liveProgress.successRecords,
+                failed: liveProgress.failedRecords,
+                pending: liveProgress.pendingRecords,
+                invalid: liveProgress.invalidRecords,
+                duplicate: liveProgress.duplicateRecords,
+              }}
+            />
             <Button
               variant="outline"
               size="sm"

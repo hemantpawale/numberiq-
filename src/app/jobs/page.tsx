@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Play, Pause, XCircle, RotateCcw, Eye, Upload, Download } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Badge, Button, Card, EmptyState, Modal, PageHeader, Skeleton } from "@/components/ui/primitives";
+import { StatusDownloadMenu } from "@/components/status-download-menu";
 import {
   formatDateTime,
   formatIndianDisplay,
@@ -182,19 +183,22 @@ export default function JobsPage() {
         description={detailData?.job?.job_code ? `Job Code: ${String(detailData.job.job_code)}` : undefined}
       >
         <div className="space-y-4">
-          {(detailData?.reports || []).length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-[var(--text-primary)]">Generated Reports</p>
-              <div className="flex flex-wrap gap-2">
-                {detailData.reports.map((r: Record<string, unknown>) => (
-                  <a key={String(r.id)} href={`/api/reports/${String(r.id)}/download`}>
-                    <Button variant="outline" size="sm">
-                      <Download className="w-3.5 h-3.5" />
-                      {String(r.format)}
-                    </Button>
-                  </a>
-                ))}
-              </div>
+          {detailData?.job && selectedJobId && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Export strictly 4 columns: <strong className="text-[var(--text-primary)]">Sr. No., Company Name, Mobile No., Operator</strong>
+              </p>
+              <StatusDownloadMenu
+                jobId={selectedJobId}
+                counts={{
+                  total: Number(detailData.job.total_records || 0),
+                  success: Number(detailData.job.success_records || 0),
+                  failed: Number(detailData.job.failed_records || 0),
+                  pending: Number(detailData.job.pending_records || 0),
+                  invalid: Number(detailData.job.invalid_records || 0),
+                  duplicate: Number(detailData.job.duplicate_records || 0),
+                }}
+              />
             </div>
           )}
 

@@ -27,10 +27,22 @@ export async function GET(
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
   const pageSize = Math.min(100, Math.max(10, parseInt(searchParams.get("pageSize") || "25", 10)));
-  const status = (searchParams.get("status") || "").trim();
+  const status = (searchParams.get("status") || "").trim().toUpperCase();
 
-  const where = status ? "WHERE job_id = ? AND status = ?" : "WHERE job_id = ?";
-  const params = status ? [id, status] : [id];
+  let where = "WHERE job_id = ?";
+  const params: string[] = [id];
+  if (status === "SUCCESS") {
+    where = "WHERE job_id = ? AND status IN ('SUCCESS', 'CACHED')";
+  } else if (status === "PENDING") {
+    where = "WHERE job_id = ? AND status = 'PENDING' AND format_valid = 1 AND is_duplicate = 0";
+  } else if (status === "INVALID") {
+    where = "WHERE job_id = ? AND (status = 'INVALID' OR format_valid = 0)";
+  } else if (status === "DUPLICATE") {
+    where = "WHERE job_id = ? AND (status = 'DUPLICATE' OR is_duplicate = 1)";
+  } else if (status) {
+    where = "WHERE job_id = ? AND status = ?";
+    params.push(status);
+  }
 
   const totalItems = (
     db.prepare(`SELECT COUNT(*) as c FROM verification_job_items ${where}`).get(...params) as { c: number }
