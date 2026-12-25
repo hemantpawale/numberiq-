@@ -12,9 +12,10 @@ import {
   type JobExportItem,
 } from "@/lib/status-export";
 
-const VALID_KEYS = new Set<ExportStatusKey>([
+const VALID_KEYS = new Set<ExportStatusKey | "CACHED">([
   "ALL",
   "SUCCESS",
+  "CACHED",
   "FAILED",
   "PENDING",
   "INVALID",
@@ -117,6 +118,7 @@ export async function POST(req: Request) {
       SELECT
         COUNT(*) as all_cnt,
         SUM(CASE WHEN r.status IN ('SUCCESS', 'CACHED') THEN 1 ELSE 0 END) as success_cnt,
+        SUM(CASE WHEN r.status = 'CACHED' OR r.is_cached = 1 THEN 1 ELSE 0 END) as cached_cnt,
         SUM(CASE WHEN r.status = 'FAILED' THEN 1 ELSE 0 END) as failed_cnt,
         SUM(CASE WHEN r.status = 'PENDING' THEN 1 ELSE 0 END) as pending_cnt,
         SUM(CASE WHEN r.status = 'INVALID' OR r.format_valid = 0 THEN 1 ELSE 0 END) as invalid_cnt,
@@ -146,6 +148,7 @@ export async function POST(req: Request) {
         filtered: filteredCount,
         selected: body.ids?.length || 0,
         success: countRow.success_cnt || 0,
+        cached: countRow.cached_cnt || 0,
         failed: countRow.failed_cnt || 0,
         pending: countRow.pending_cnt || 0,
         invalid: countRow.invalid_cnt || 0,
@@ -157,8 +160,8 @@ export async function POST(req: Request) {
   const format: "XLSX" | "CSV" = body.format === "CSV" ? "CSV" : "XLSX";
   const outputMode: "combined" | "separate" = body.outputMode === "separate" ? "separate" : "combined";
   const requestedKeys = (body.statuses || ["ALL"])
-    .map((s) => String(s).toUpperCase() as ExportStatusKey)
-    .filter((s) => VALID_KEYS.has(s));
+    .map((s) => String(s).toUpperCase())
+    .filter((s) => VALID_KEYS.has(s as ExportStatusKey | "CACHED"));
 
   const scope = buildWhereClause(auth.user, body, true);
   const rawRows = db
@@ -177,7 +180,7 @@ export async function POST(req: Request) {
   if (outputMode === "separate") {
     const keys = requestedKeys.includes("ALL")
       ? (["SUCCESS", "FAILED", "PENDING", "INVALID", "DUPLICATE"] as ExportStatusKey[])
-      : requestedKeys;
+      : (requestedKeys.filter((k) => k !== "CACHED") as ExportStatusKey[]);
     const nonEmpty = keys.filter((k) => allItems.some((it) => itemMatchesStatus(it, k)));
     if (nonEmpty.length === 0) {
       return NextResponse.json({ error: "No matching records to export" }, { status: 404 });
@@ -226,16 +229,24 @@ export async function POST(req: Request) {
   const filteredItems =
     requestedKeys.length === 0 || requestedKeys.includes("ALL")
       ? allItems
-      : allItems.filter((it) => requestedKeys.some((k) => itemMatchesStatus(it, k)));
+      : allItems.filter((it) =>
+          requestedKeys.some((k) =>
+            k === "CACHED"
+              ? String(it.status).toUpperCase() === "CACHED"
+              : itemMatchesStatus(it, k as ExportStatusKey)
+          )
+        );
 
   if (filteredItems.length === 0) {
     return NextResponse.json({ error: "No matching records to export" }, { status: 404 });
   }
 
   const filenameBase =
-    requestedKeys.length === 1
-      ? EXPORT_FILENAMES[requestedKeys[0]]
-      : "NumberIQ-Custom-Results.xlsx";
+    requestedKeys.length === 1 && requestedKeys[0] === "CACHED"
+      ? "NumberIQ-Cached.xlsx"
+      : requestedKeys.length === 1
+        ? EXPORT_FILENAMES[requestedKeys[0] as ExportStatusKey]
+        : "NumberIQ-Custom-Results.xlsx";
   const finalName = filenameBase.replace(/\.xlsx$/i, format === "CSV" ? ".csv" : ".xlsx");
 
   const buffer =

@@ -228,116 +228,51 @@ export default function HistoryPage() {
                 Delete ({selectedIds.length})
               </Button>
             )}
-            {hasPerm(PERMISSIONS.REPORTS_EXPORT) && (
-              <div ref={menuRef} className="relative inline-block">
+            {hasPerm(PERMISSIONS.REPORTS_EXPORT) && (() => {
+              const statusLabelMap: Record<string, string> = {
+                "": "All",
+                SUCCESS: "Success",
+                CACHED: "Cached",
+                FAILED: "Failed",
+                INVALID: "Invalid",
+                PENDING: "Pending",
+                DUPLICATE: "Duplicate",
+              };
+              const isSelectedMode = selectedIds.length > 0;
+              const activeLabel = isSelectedMode
+                ? `Selected (${formatNumber(selectedIds.length)})`
+                : `${statusLabelMap[status] || "All"} (${formatNumber(pagination.total)})`;
+              const activeCount = isSelectedMode ? selectedIds.length : pagination.total;
+
+              return (
                 <Button
                   size="sm"
                   variant="primary"
                   loading={downloading}
-                  onClick={() => setMenuOpen((v) => !v)}
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpen}
+                  disabled={activeCount === 0}
+                  onClick={() =>
+                    void runDownload({
+                      statuses: isSelectedMode
+                        ? ["ALL"]
+                        : status
+                          ? [status]
+                          : ["ALL"],
+                      useSelected: isSelectedMode,
+                      useFilters: !isSelectedMode,
+                      format: "XLSX",
+                      fallbackName: isSelectedMode
+                        ? "NumberIQ-Selected-Records.xlsx"
+                        : status
+                          ? `NumberIQ-${status.toLowerCase()}.xlsx`
+                          : "NumberIQ-All-Records.xlsx",
+                    })
+                  }
                 >
                   <Download className="w-4 h-4" />
-                  Download
-                  <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+                  Download {activeLabel}
                 </Button>
-
-                {menuOpen && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 mt-2 w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 py-1.5"
-                  >
-                    <button
-                      type="button"
-                      disabled={counts.all === 0}
-                      onClick={() =>
-                        void runDownload({ statuses: ["ALL"], fallbackName: "NumberIQ-All-Records.xlsx" })
-                      }
-                      className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <span className="font-medium">All Records</span>
-                      <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
-                        {formatNumber(counts.all)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={counts.filtered === 0}
-                      onClick={() =>
-                        void runDownload({
-                          statuses: status ? [status] : ["ALL"],
-                          useFilters: true,
-                          fallbackName: "NumberIQ-Custom-Results.xlsx",
-                        })
-                      }
-                      className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <span>Filtered Records</span>
-                      <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
-                        {formatNumber(counts.filtered)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectedIds.length === 0}
-                      onClick={() =>
-                        void runDownload({
-                          statuses: ["ALL"],
-                          useSelected: true,
-                          fallbackName: "NumberIQ-Custom-Results.xlsx",
-                        })
-                      }
-                      className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <span>Selected Records</span>
-                      <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
-                        {formatNumber(selectedIds.length)}
-                      </span>
-                    </button>
-
-                    <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-                    {STATUS_OPTIONS.map((opt) => {
-                      const c = counts[opt.countKey] || 0;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          disabled={c === 0}
-                          onClick={() =>
-                            void runDownload({
-                              statuses: [opt.key],
-                              fallbackName: `NumberIQ-${opt.key.toLowerCase()}.xlsx`,
-                            })
-                          }
-                          className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <span>{opt.label}</span>
-                          <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
-                            {formatNumber(c)}
-                          </span>
-                        </button>
-                      );
-                    })}
-
-                    <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setCustomOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#2563EB] flex items-center gap-2 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 cursor-pointer"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      Custom Download
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+              );
+            })()}
           </>
         }
       />
