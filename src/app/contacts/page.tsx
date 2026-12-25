@@ -95,7 +95,44 @@ export default function ContactsPage() {
             action={<Button size="sm" onClick={() => setOpenAdd(true)}>Add First Contact</Button>}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile APK-Style Contact Cards */}
+          <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+            {contacts.map((c) => (
+              <div key={String(c.id)} className="p-4 flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                    {String(c.full_name || "Unnamed")}
+                  </p>
+                  <p className="text-xs font-mono text-[var(--text-primary)]">
+                    {formatIndianDisplay(String(c.normalized_number))}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {c.current_operator ? (
+                      <Badge className={getOperatorBadgeClass(String(c.current_operator))}>
+                        {String(c.current_operator)}
+                      </Badge>
+                    ) : (
+                      <Badge className="bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                        Not verified
+                      </Badge>
+                    )}
+                    <Badge className={getStatusBadgeClass(String(c.last_verification_status))}>
+                      {String(c.last_verification_status)}
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    {String(c.telecom_circle || "Not Available")} · {formatDateTime(c.last_verified_at as string | null)}
+                  </p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => void handleDelete(String(c.id))} aria-label="Delete contact">
+                  <Trash2 className="w-4 h-4 text-red-600" />
+                </Button>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-[var(--bg-surface-muted)] text-left text-xs text-[var(--text-secondary)]">
                 <tr>
@@ -136,6 +173,7 @@ export default function ContactsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
 

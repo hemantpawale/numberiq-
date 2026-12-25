@@ -454,7 +454,75 @@ export default function HistoryPage() {
           />
         ) : (
           <>
-            <div className="overflow-x-auto">
+            {/* Mobile APK-Style History Cards */}
+            <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+              {rows.map((r) => {
+                const id = String(r.id);
+                const checked = selectedIds.includes(id);
+                return (
+                  <div
+                    key={id}
+                    onClick={() => setSelectedRow(r)}
+                    className="p-3.5 space-y-2 active:bg-[var(--bg-surface-muted)]/60 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            setSelectedIds((prev) =>
+                              e.target.checked ? [...prev, id] : prev.filter((x) => x !== id)
+                            )
+                          }
+                          className="mt-1 shrink-0"
+                          aria-label={`Select ${String(r.request_ref)}`}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-mono font-semibold text-[var(--text-primary)] truncate">
+                            {r.normalized_number
+                              ? formatIndianDisplay(String(r.normalized_number))
+                              : String(r.original_input)}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                            {String(r.request_ref)}
+                            {isSuper && r.user_name ? ` · ${String(r.user_name)}` : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge className={getStatusBadgeClass(String(r.status))}>
+                        {r.is_cached ? "CACHED" : String(r.status)}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          className={getOperatorBadgeClass(
+                            String(r.normalized_operator || "Unknown")
+                          )}
+                        >
+                          {String(r.normalized_operator || "Unknown")}
+                        </Badge>
+                        <span className="text-[11px] text-[var(--text-secondary)]">
+                          {formatDateTime(String(r.created_at))}
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB]">
+                        <Eye className="w-3.5 h-3.5" /> Details
+                      </span>
+                    </div>
+                    {Boolean(r.error_reason) && (
+                      <p className="pl-6 text-[11px] text-red-600 line-clamp-1">
+                        {String(r.error_reason)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-[var(--bg-surface-muted)] text-left text-xs text-[var(--text-secondary)]">
                   <tr>

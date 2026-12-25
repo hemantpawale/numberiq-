@@ -89,7 +89,65 @@ export default function JobsPage() {
             }
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile APK-Style Job Cards */}
+          <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+            {jobs.map((j) => {
+              const id = String(j.id);
+              const total = Math.max(1, Number(j.total_records || 0));
+              const processed = Number(j.processed_records || 0);
+              const valid = Number(j.valid_records || 0) - Number(j.duplicate_records || 0);
+              const pct = j.status === "COMPLETED" ? 100 : Math.min(99, Math.round((processed / Math.max(1, valid || total)) * 100));
+              return (
+                <div key={id} className="p-4 space-y-2.5 active:bg-[var(--bg-surface-muted)]/50">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{String(j.name)}</p>
+                      <p className="text-[11px] font-mono text-[var(--text-secondary)]">{String(j.job_code)} · {formatDateTime(String(j.created_at))}</p>
+                    </div>
+                    <Badge className={getStatusBadgeClass(String(j.status))}>{String(j.status)}</Badge>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="font-medium text-[var(--text-primary)]">{pct}%</span>
+                      <span className="text-[var(--text-secondary)]">{formatNumber(processed)} / {formatNumber(Math.max(0, valid))}</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[var(--bg-surface-muted)] overflow-hidden">
+                      <div className={`h-full ${j.status === "COMPLETED" ? "bg-[#16A34A]" : "bg-[#2563EB]"}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      <span className="text-emerald-600 font-semibold">{Number(j.success_records || 0)} ok</span> ·{" "}
+                      <span className="text-red-600 font-semibold">{Number(j.failed_records || 0)} fail</span>
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <Button variant="outline" size="sm" onClick={() => setSelectedJobId(id)}>
+                        <Eye className="w-3.5 h-3.5" /> Details
+                      </Button>
+                      {j.status === "PROCESSING" && (
+                        <Button variant="outline" size="sm" onClick={() => void handleAction(id, "PAUSE")}>
+                          <Pause className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                      {j.status === "PAUSED" && (
+                        <Button variant="outline" size="sm" onClick={() => void handleAction(id, "RESUME")}>
+                          <Play className="w-3.5 h-3.5 text-emerald-600" />
+                        </Button>
+                      )}
+                      {Number(j.failed_records || 0) > 0 && (
+                        <Button variant="outline" size="sm" onClick={() => void handleAction(id, "RETRY_FAILED")}>
+                          <RotateCcw className="w-3.5 h-3.5 text-blue-600" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-[var(--bg-surface-muted)] text-left text-xs text-[var(--text-secondary)]">
                 <tr>
@@ -173,6 +231,7 @@ export default function JobsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
 
