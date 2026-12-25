@@ -13,6 +13,10 @@ import {
   FileSpreadsheet,
   FolderArchive,
   SlidersHorizontal,
+  Eye,
+  Copy,
+  Check,
+  AlertCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import {
@@ -68,6 +72,8 @@ export default function HistoryPage() {
   const [downloading, setDownloading] = useState(false);
   const [customStatuses, setCustomStatuses] = useState<StatusKey[]>(["SUCCESS"]);
   const [customFormat, setCustomFormat] = useState<"XLSX" | "CSV">("XLSX");
+  const [selectedRow, setSelectedRow] = useState<Record<string, unknown> | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -415,14 +421,22 @@ export default function HistoryPage() {
                     <th className="px-4 py-3 font-medium">Mode</th>
                     <th className="px-4 py-3 font-medium">Time</th>
                     <th className="px-4 py-3 font-medium">Verified At</th>
+                    <th className="px-4 py-3 font-medium text-right">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
                   {rows.map((r) => {
                     const id = String(r.id);
                     return (
-                      <tr key={id} className="hover:bg-[var(--bg-surface-muted)]/40">
-                        <td className="px-4 py-2.5">
+                      <tr
+                        key={id}
+                        onClick={() => setSelectedRow(r)}
+                        className="hover:bg-[var(--bg-surface-muted)]/60 cursor-pointer transition-colors"
+                      >
+                        <td
+                          className="px-4 py-2.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
                             checked={selectedIds.includes(id)}
@@ -473,6 +487,20 @@ export default function HistoryPage() {
                         <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)] whitespace-nowrap">
                           {formatDateTime(String(r.created_at))}
                         </td>
+                        <td
+                          className="px-4 py-2.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setSelectedRow(r)}
+                            title="View full details"
+                            aria-label={`View details for ${String(r.request_ref)}`}
+                          >
+                            <Eye className="w-4 h-4 text-[#2563EB]" />
+                          </Button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -506,6 +534,170 @@ export default function HistoryPage() {
           </>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(selectedRow)}
+        onClose={() => {
+          setSelectedRow(null);
+          setCopiedRef(false);
+        }}
+        title={
+          selectedRow?.normalized_number
+            ? formatIndianDisplay(String(selectedRow.normalized_number))
+            : String(selectedRow?.original_input || "Verification Details")
+        }
+        description={
+          selectedRow
+            ? `Ref: ${String(selectedRow.request_ref)} · ${String(selectedRow.lookup_mode || "DEMO")} Mode`
+            : undefined
+        }
+      >
+        {selectedRow && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className={getStatusBadgeClass(String(selectedRow.status))}>
+                {selectedRow.is_cached ? "CACHED" : String(selectedRow.status)}
+              </Badge>
+              <Badge
+                className={
+                  selectedRow.lookup_mode === "DEMO"
+                    ? getStatusBadgeClass("DEMO")
+                    : getStatusBadgeClass("SUCCESS")
+                }
+              >
+                {String(selectedRow.lookup_mode)}
+              </Badge>
+              <Badge
+                className={getOperatorBadgeClass(
+                  String(selectedRow.normalized_operator || "Unknown")
+                )}
+              >
+                {String(selectedRow.normalized_operator || "Unknown")}
+              </Badge>
+            </div>
+
+            {Boolean(selectedRow.error_reason) && (
+              <div className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-900 p-3 text-red-700 dark:text-red-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Failure / Error Reason</p>
+                  <p className="mt-0.5 break-words">{String(selectedRow.error_reason)}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <p className="text-[var(--text-secondary)]">Original Input</p>
+                <p className="font-mono font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.original_input || "—")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Normalized Number</p>
+                <p className="font-mono font-medium text-[var(--text-primary)] mt-0.5">
+                  {selectedRow.normalized_number
+                    ? formatIndianDisplay(String(selectedRow.normalized_number))
+                    : "Not Available"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Current Operator</p>
+                <p className="font-semibold text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.normalized_operator || "Unknown")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Raw Provider Operator</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.raw_operator || "Not Available")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Telecom Circle</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.telecom_circle || "Not Available")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">MNP Status</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.mnp_status || "Not Available")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">API Provider</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.provider_name || "Not Available")} (
+                  {String(selectedRow.api_version || "V1")})
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Processing Time</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {formatDuration(Number(selectedRow.processing_ms || 0))}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Customer / Company</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.customer_name || "Not Available")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Reference / Customer Ref</p>
+                <p className="font-mono text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.customer_ref || "Not Available")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Searched By</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {String(selectedRow.user_name || "System")}
+                </p>
+              </div>
+              <div>
+                <p className="text-[var(--text-secondary)]">Verified Timestamp</p>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {formatDateTime(String(selectedRow.created_at))}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  const summary = [
+                    `Ref: ${String(selectedRow.request_ref)}`,
+                    `Number: ${String(selectedRow.normalized_number || selectedRow.original_input)}`,
+                    `Operator: ${String(selectedRow.normalized_operator || "Unknown")}`,
+                    `Circle: ${String(selectedRow.telecom_circle || "Not Available")}`,
+                    `Status: ${String(selectedRow.status)}`,
+                    selectedRow.error_reason ? `Error: ${String(selectedRow.error_reason)}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
+                  await navigator.clipboard.writeText(summary);
+                  setCopiedRef(true);
+                  setTimeout(() => setCopiedRef(false), 1800);
+                }}
+              >
+                {copiedRef ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedRef ? "Copied" : "Copy Details"}
+              </Button>
+              <Button size="sm" onClick={() => setSelectedRow(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={customOpen}
