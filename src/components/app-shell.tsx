@@ -32,6 +32,7 @@ import {
   Sun,
   Moon,
   Radio,
+  Plus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth, useTheme } from "./providers";
@@ -51,7 +52,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { dark, toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [fabOpen, setFabOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState("");
+
+  useEffect(() => {
+    setFabOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -441,49 +447,84 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
 
-        {/* Native App-Style Mobile Bottom Navigation Bar */}
+        {/* Mobile Lookup Floating Action Menu Backdrop */}
+        {fabOpen && (
+          <div
+            className="lg:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[2px] transition-opacity duration-200"
+            onClick={() => setFabOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* Mobile Floating Lookup Action Menu */}
+        <div
+          className={cn(
+            "lg:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-xs transition-all duration-200 origin-bottom",
+            fabOpen
+              ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+              : "opacity-0 scale-95 translate-y-3 pointer-events-none"
+          )}
+          role="menu"
+          aria-label="Lookup quick actions"
+        >
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-2xl space-y-1.5">
+            {hasPerm(PERMISSIONS.LOOKUP_SINGLE) && (
+              <Link
+                href="/lookup"
+                onClick={() => setFabOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-3 hover:bg-[var(--bg-surface-muted)] active:scale-[0.98] transition-all"
+              >
+                <span className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#2563EB] flex items-center justify-center shrink-0">
+                  <Search className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-primary)] leading-tight">
+                    Single Lookup
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    Verify one mobile number
+                  </p>
+                </div>
+              </Link>
+            )}
+            {hasPerm(PERMISSIONS.BULK_UPLOAD) && (
+              <Link
+                href="/bulk"
+                onClick={() => setFabOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-3 hover:bg-[var(--bg-surface-muted)] active:scale-[0.98] transition-all"
+              >
+                <span className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#16A34A] flex items-center justify-center shrink-0">
+                  <Upload className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-primary)] leading-tight">
+                    Bulk Lookup
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    Upload Excel or CSV file
+                  </p>
+                </div>
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Modern Native Mobile Bottom Navigation Bar with Center Elevated + FAB */}
         <nav
-          aria-label="Mobile quick navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-50 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_-6px_24px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)]"
         >
           <div className="grid grid-cols-5 h-16 items-center px-1">
             {[
               { label: "Home", href: "/", icon: <LayoutDashboard className="w-5 h-5" /> },
-              { label: "Lookup", href: "/lookup", icon: <Search className="w-5 h-5" /> },
-              { label: "Bulk", href: "/bulk", icon: <Upload className="w-5 h-5" />, primary: true },
               { label: "History", href: "/history", icon: <History className="w-5 h-5" /> },
             ].map((tab) => {
               const active = tab.href === "/" ? pathname === "/" : pathname.startsWith(tab.href);
-              if (tab.primary) {
-                return (
-                  <Link
-                    key={tab.href}
-                    href={tab.href}
-                    className="flex flex-col items-center justify-center gap-0.5 -mt-4"
-                  >
-                    <span
-                      className={cn(
-                        "w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md transition-transform active:scale-95",
-                        active ? "bg-[#1D4ED8] ring-4 ring-blue-500/20" : "bg-[#2563EB]"
-                      )}
-                    >
-                      {tab.icon}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[10px] font-semibold leading-none",
-                        active ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
-                      )}
-                    >
-                      {tab.label}
-                    </span>
-                  </Link>
-                );
-              }
               return (
                 <Link
                   key={tab.href}
                   href={tab.href}
+                  onClick={() => setFabOpen(false)}
                   className={cn(
                     "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95",
                     active ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
@@ -496,9 +537,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+
+            {/* Center Elevated Circular + Button */}
+            <div className="flex items-center justify-center -mt-7">
+              <button
+                type="button"
+                onClick={() => setFabOpen((v) => !v)}
+                aria-expanded={fabOpen}
+                aria-label={fabOpen ? "Close lookup menu" : "Open lookup menu"}
+                className={cn(
+                  "w-14 h-14 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center border-4 border-[var(--bg-surface)] shadow-[0_8px_20px_rgba(37,99,235,0.4)] transition-all duration-200 active:scale-95 cursor-pointer",
+                  fabOpen && "bg-[#07192E] hover:bg-[#0F2A4A] shadow-[0_8px_20px_rgba(7,25,46,0.4)]"
+                )}
+              >
+                <Plus
+                  className={cn(
+                    "w-7 h-7 transition-transform duration-200",
+                    fabOpen && "rotate-45"
+                  )}
+                />
+              </button>
+            </div>
+
+            <Link
+              href="/jobs"
+              onClick={() => setFabOpen(false)}
+              className={cn(
+                "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95",
+                pathname.startsWith("/jobs") ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
+              )}
+            >
+              <ListChecks className="w-5 h-5" />
+              <span className={cn("text-[10px] leading-none", pathname.startsWith("/jobs") ? "font-semibold" : "font-medium")}>
+                Jobs
+              </span>
+            </Link>
+
             <button
               type="button"
-              onClick={() => setMobileOpen(true)}
+              onClick={() => {
+                setFabOpen(false);
+                setMobileOpen(true);
+              }}
               className={cn(
                 "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95 cursor-pointer",
                 mobileOpen ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
