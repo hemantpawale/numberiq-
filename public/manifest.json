@@ -1,0 +1,17 @@
+{
+  "name": "NumberIQ — Mobile Number Intelligence",
+  "short_name": "NumberIQ",
+  "description": "Indian mobile number intelligence, operator lookup & bulk verification.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#07192e",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

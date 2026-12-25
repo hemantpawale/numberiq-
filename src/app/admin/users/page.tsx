@@ -65,7 +65,26 @@ export default function UsersPage() {
       />
 
       <Card className="overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile APK User Cards */}
+        <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+          {(data?.users || []).map((u: Record<string, unknown>) => (
+            <div key={String(u.id)} className="p-4 flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{String(u.full_name)}</p>
+                <p className="text-xs text-[var(--text-secondary)] truncate">{String(u.email)}</p>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <Badge className="bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">{ROLE_LABELS[u.role as RoleName] || String(u.role)}</Badge>
+                  <Badge className={getStatusBadgeClass(String(u.status))}>{String(u.status)}</Badge>
+                </div>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void toggleStatus(String(u.id), String(u.status))} className="shrink-0">
+                {u.status === "ACTIVE" ? "Suspend" : "Activate"}
+              </Button>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[var(--bg-surface-muted)] text-left text-xs text-[var(--text-secondary)]">
               <tr>

@@ -21,6 +21,7 @@ export const metadata: Metadata = {
   title: "NumberIQ — Mobile Number Intelligence & Verification",
   description:
     "Enterprise-grade Indian mobile number intelligence, operator lookup, MNP-aware verification, bulk processing, and analytics powered by Datayuge & Way2API.",
+  manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

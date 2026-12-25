@@ -26,9 +26,9 @@ import {
   HelpCircle,
   LogOut,
   Menu,
-  X,
   ChevronLeft,
   ChevronRight,
+  ArrowLeft,
   Sun,
   Moon,
   Radio,
@@ -51,13 +51,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, mode, loading, hasPerm, logout } = useAuth();
   const { dark, toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState("");
 
   useEffect(() => {
     setFabOpen(false);
   }, [pathname]);
+
+  const routeTitles: Record<string, string> = {
+    "/": "NumberIQ",
+    "/lookup": "Single Lookup",
+    "/bulk": "Bulk Verification",
+    "/jobs": "Verification Jobs",
+    "/history": "Verification History",
+    "/contacts": "Contacts",
+    "/analytics": "Analytics",
+    "/reports": "Reports & Exports",
+    "/automation": "Automation",
+    "/notifications": "Notifications",
+    "/menu": "Menu",
+    "/admin/api-config": "API Configuration",
+    "/admin/api-usage": "API Usage",
+    "/admin/users": "Users & Roles",
+    "/admin/agencies": "Agencies",
+    "/admin/audit-logs": "Audit Logs",
+    "/admin/settings": "System Settings",
+    "/account/profile": "My Profile",
+    "/account/security": "Security",
+    "/support": "Help & Support",
+  };
+  const mobileTitle = routeTitles[pathname] || "NumberIQ";
+  const isHomeRoute = pathname === "/";
 
   useEffect(() => {
     if (!loading && !user) {
@@ -139,7 +163,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={() => setMobileOpen(false)}
                 title={collapsed ? item.label : undefined}
                 className={cn(
                   "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
@@ -176,13 +199,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
         </Link>
-        <button
-          onClick={() => setMobileOpen(false)}
-          className="ml-auto lg:hidden p-1 text-slate-300 hover:text-white"
-          aria-label="Close navigation menu"
-        >
-          <X className="w-5 h-5" />
-        </button>
       </div>
 
       {/* Links */}
@@ -227,85 +243,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {sidebarContent}
       </aside>
 
-      {/* Mobile Native App Menu Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
-            onClick={() => setMobileOpen(false)}
-          />
-          <aside className="relative z-10 w-[82vw] max-w-[300px] h-full shadow-2xl rounded-r-2xl overflow-hidden bg-[#07192E] flex flex-col">
-            {/* Native Profile Header inside Mobile App Menu */}
-            <div className="p-4 pt-5 pb-4 bg-white/[0.04] border-b border-white/10">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-[#2563EB] text-white flex items-center justify-center text-sm font-bold shrink-0 shadow-md">
-                    {user.fullName
-                      .split(" ")
-                      .map((p) => p[0])
-                      .slice(0, 2)
-                      .join("")
-                      .toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-white truncate">{user.fullName}</p>
-                    <p className="text-[11px] text-slate-300 truncate">{user.email}</p>
-                    <span className="inline-block mt-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-blue-200">
-                      {ROLE_LABELS[user.role] || user.role}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setMobileOpen(false)}
-                  className="p-1.5 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                  aria-label="Close app menu"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-white/[0.06] px-3 py-2 text-[11px] text-slate-200">
-                {user.role === "SUPER_ADMIN" ? (
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <span
-                      className={cn(
-                        "w-2 h-2 rounded-full",
-                        mode.demoMode ? "bg-amber-400" : !mode.isEnabled ? "bg-slate-400" : "bg-emerald-400"
-                      )}
-                    />
-                    {mode.label || (mode.demoMode ? "Demo Mode" : `Live · ${mode.providerName}`)}
-                  </span>
-                ) : (
-                  <span className="text-slate-300 font-medium">Appearance</span>
-                )}
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  className="inline-flex items-center gap-1 text-blue-200 font-medium cursor-pointer"
-                >
-                  {dark ? <><Sun className="w-3.5 h-3.5" /> Light</> : <><Moon className="w-3.5 h-3.5" /> Dark</>}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto py-3">
-              {renderNavSection("Main Navigation", mainNav)}
-              {renderNavSection("Administration", adminNav)}
-              {renderNavSection("Account", accountNav)}
-            </div>
-
-            <div className="p-3 border-t border-white/10 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-              <button
-                onClick={() => void logout()}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-200 py-2.5 text-sm font-medium transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                Logout
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
-
       {/* Main Content Area */}
       <div
         className={cn(
@@ -313,27 +250,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           collapsed ? "lg:ml-16" : "lg:ml-64"
         )}
       >
-        {/* Sticky Top Navbar */}
-        <header className="sticky top-0 z-20 h-16 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-3">
+        {/* Sticky Top Navbar (Compact Native Mobile Header on < lg, full toolbar on lg+) */}
+        <header className="sticky top-0 z-20 h-14 lg:h-16 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <button
-              onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
-              aria-label="Open menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <Link href="/" className="flex lg:hidden items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-[#2563EB] flex items-center justify-center shrink-0 shadow-sm">
-                <Radio className="w-3.5 h-3.5 text-white" />
+            {/* Mobile Contextual Back Button or Brand Logo */}
+            {isHomeRoute ? (
+              <Link href="/" className="flex lg:hidden items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#2563EB] flex items-center justify-center shrink-0 shadow-sm">
+                  <Radio className="w-4 h-4 text-white" />
+                </div>
+                <span className="text-[15px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+                  NumberIQ
+                </span>
+              </Link>
+            ) : (
+              <div className="flex lg:hidden items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => router.back()}
+                  className="w-10 h-10 -ml-1.5 rounded-xl flex items-center justify-center text-[var(--text-primary)] active:bg-[var(--bg-surface-muted)] cursor-pointer shrink-0"
+                  aria-label="Go back"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                  {mobileTitle}
+                </span>
               </div>
-              <span className="text-sm font-bold tracking-tight text-[var(--text-primary)] truncate">
-                NumberIQ
-              </span>
-            </Link>
+            )}
 
-            <form onSubmit={handleGlobalSearch} className="hidden sm:flex items-center relative max-w-xs w-full">
+            <form onSubmit={handleGlobalSearch} className="hidden lg:flex items-center relative max-w-xs w-full">
               <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 pointer-events-none" />
               <input
                 type="search"
@@ -456,54 +402,58 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
         )}
 
-        {/* Mobile Floating Lookup Action Menu */}
+        {/* Mobile Lookup Native Bottom Sheet */}
         <div
           className={cn(
-            "lg:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-xs transition-all duration-200 origin-bottom",
-            fabOpen
-              ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
-              : "opacity-0 scale-95 translate-y-3 pointer-events-none"
+            "lg:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(15,23,42,0.18)] transition-transform duration-250 ease-out",
+            fabOpen ? "translate-y-0" : "translate-y-full pointer-events-none"
           )}
-          role="menu"
+          role="dialog"
           aria-label="Lookup quick actions"
         >
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-2xl space-y-1.5">
+          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-4" />
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] px-1 mb-2.5">
+            New Lookup
+          </p>
+          <div className="space-y-2">
             {hasPerm(PERMISSIONS.LOOKUP_SINGLE) && (
               <Link
                 href="/lookup"
                 onClick={() => setFabOpen(false)}
-                className="flex items-center gap-3 rounded-xl px-3.5 py-3 hover:bg-[var(--bg-surface-muted)] active:scale-[0.98] transition-all"
+                className="flex items-center gap-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 min-h-[60px] active:scale-[0.98] transition-all"
               >
                 <span className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#2563EB] flex items-center justify-center shrink-0">
                   <Search className="w-5 h-5" />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-[var(--text-primary)] leading-tight">
                     Single Lookup
                   </p>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Verify one mobile number
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    Verify one mobile number instantly
                   </p>
                 </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
               </Link>
             )}
             {hasPerm(PERMISSIONS.BULK_UPLOAD) && (
               <Link
                 href="/bulk"
                 onClick={() => setFabOpen(false)}
-                className="flex items-center gap-3 rounded-xl px-3.5 py-3 hover:bg-[var(--bg-surface-muted)] active:scale-[0.98] transition-all"
+                className="flex items-center gap-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 min-h-[60px] active:scale-[0.98] transition-all"
               >
                 <span className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#16A34A] flex items-center justify-center shrink-0">
                   <Upload className="w-5 h-5" />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-[var(--text-primary)] leading-tight">
                     Bulk Lookup
                   </p>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Upload Excel or CSV file
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    Upload Excel or CSV spreadsheet
                   </p>
                 </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
               </Link>
             )}
           </div>
@@ -573,21 +523,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            <button
-              type="button"
-              onClick={() => {
-                setFabOpen(false);
-                setMobileOpen(true);
-              }}
+            <Link
+              href="/menu"
+              onClick={() => setFabOpen(false)}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95 cursor-pointer",
-                mobileOpen ? "text-[#2563EB]" : "text-[var(--text-secondary)]"
+                "flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors active:scale-95",
+                pathname.startsWith("/menu") ||
+                  pathname.startsWith("/admin") ||
+                  pathname.startsWith("/account") ||
+                  pathname.startsWith("/support") ||
+                  pathname.startsWith("/contacts") ||
+                  pathname.startsWith("/analytics") ||
+                  pathname.startsWith("/reports") ||
+                  pathname.startsWith("/automation") ||
+                  pathname.startsWith("/notifications")
+                  ? "text-[#2563EB]"
+                  : "text-[var(--text-secondary)]"
               )}
-              aria-label="Open app menu bar"
             >
               <Menu className="w-5 h-5" />
-              <span className="text-[10px] font-medium leading-none">Menu</span>
-            </button>
+              <span
+                className={cn(
+                  "text-[10px] leading-none",
+                  pathname.startsWith("/menu") ? "font-semibold" : "font-medium"
+                )}
+              >
+                Menu
+              </span>
+            </Link>
           </div>
         </nav>
       </div>

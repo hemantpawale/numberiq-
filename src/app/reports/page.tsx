@@ -81,7 +81,29 @@ export default function ReportsPage() {
             action={<Button size="sm" onClick={() => setOpen(true)}>Generate First Report</Button>}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile APK Report Cards */}
+          <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+            {reports.map((r) => (
+              <div key={String(r.id)} className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{String(r.name)}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge className="bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">{String(r.format)}</Badge>
+                    <span className="text-[11px] text-[var(--text-secondary)]">{formatNumber(Number(r.row_count || 0))} rows · {formatBytes(Number(r.size_bytes || 0))}</span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">{formatDateTime(String(r.created_at))}</p>
+                </div>
+                <a href={`/api/reports/${String(r.id)}/download`} className="shrink-0">
+                  <Button variant="outline" size="sm">
+                    <Download className="w-4 h-4" />
+                  </Button>
+                </a>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-[var(--bg-surface-muted)] text-left text-xs text-[var(--text-secondary)]">
                 <tr>
@@ -118,6 +140,7 @@ export default function ReportsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
 
