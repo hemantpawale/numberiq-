@@ -277,6 +277,41 @@ export default function HistoryPage() {
         }
       />
 
+      {/* Clickable Status Summary Cards (same clean UX as Bulk Verification) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+        {[
+          { label: "Total", value: counts.all || 0, filter: "", color: "text-[var(--text-primary)]" },
+          { label: "Successful", value: counts.success || 0, filter: "SUCCESS", color: "text-emerald-600" },
+          { label: "Failed", value: counts.failed || 0, filter: "FAILED", color: "text-red-600" },
+          { label: "Pending", value: counts.pending || 0, filter: "PENDING", color: "text-blue-600" },
+          { label: "Invalid", value: counts.invalid || 0, filter: "INVALID", color: "text-amber-600" },
+          { label: "Duplicates", value: counts.duplicate || 0, filter: "DUPLICATE", color: "text-slate-600" },
+        ].map((card) => {
+          const isActive = status === card.filter;
+          return (
+            <button
+              key={card.label}
+              type="button"
+              onClick={() => {
+                setStatus(card.filter);
+                setSelectedIds([]);
+                setPage(1);
+              }}
+              className={`rounded-2xl sm:rounded-xl border p-3.5 text-center transition-all cursor-pointer ${
+                isActive
+                  ? "border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#2563EB]/60"
+              }`}
+            >
+              <p className="text-[11px] font-medium text-[var(--text-secondary)]">{card.label}</p>
+              <p className={`text-xl font-bold mt-0.5 ${card.color}`}>
+                {formatNumber(card.value)}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filter Bar */}
       <Card className="p-4 mb-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
