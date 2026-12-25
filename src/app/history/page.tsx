@@ -221,145 +221,229 @@ export default function HistoryPage() {
         title="Verification History"
         description={`Browse, filter, and export strictly 4-column reports (${formatNumber(pagination.total)} total).`}
         actions={
-          <>
-            {hasPerm(PERMISSIONS.HISTORY_DELETE) && selectedIds.length > 0 && (
-              <Button variant="danger" size="sm" onClick={() => void handleBulkDelete()}>
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete ({selectedIds.length})
-              </Button>
-            )}
-            {hasPerm(PERMISSIONS.REPORTS_EXPORT) && (() => {
-              const statusLabelMap: Record<string, string> = {
-                "": "All",
-                SUCCESS: "Success",
-                CACHED: "Cached",
-                FAILED: "Failed",
-                INVALID: "Invalid",
-                PENDING: "Pending",
-                DUPLICATE: "Duplicate",
-              };
-              const isSelectedMode = selectedIds.length > 0;
-              const activeLabel = isSelectedMode
-                ? `Selected (${formatNumber(selectedIds.length)})`
-                : `${statusLabelMap[status] || "All"} (${formatNumber(pagination.total)})`;
-              const activeCount = isSelectedMode ? selectedIds.length : pagination.total;
-
-              return (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={downloading}
-                  disabled={activeCount === 0}
-                  onClick={() =>
-                    void runDownload({
-                      statuses: isSelectedMode
-                        ? ["ALL"]
-                        : status
-                          ? [status]
-                          : ["ALL"],
-                      useSelected: isSelectedMode,
-                      useFilters: !isSelectedMode,
-                      format: "XLSX",
-                      fallbackName: isSelectedMode
-                        ? "NumberIQ-Selected-Records.xlsx"
-                        : status
-                          ? `NumberIQ-${status.toLowerCase()}.xlsx`
-                          : "NumberIQ-All-Records.xlsx",
-                    })
-                  }
-                >
-                  <Download className="w-4 h-4" />
-                  Download {activeLabel}
-                </Button>
-              );
-            })()}
-          </>
+          hasPerm(PERMISSIONS.HISTORY_DELETE) && selectedIds.length > 0 ? (
+            <Button variant="danger" size="sm" onClick={() => void handleBulkDelete()}>
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete ({selectedIds.length})
+            </Button>
+          ) : undefined
         }
       />
 
-      {/* Clickable Status Summary Cards (same clean UX as Bulk Verification) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
-        {[
-          { label: "Total", value: counts.all || 0, filter: "", color: "text-[var(--text-primary)]" },
-          { label: "Successful", value: counts.success || 0, filter: "SUCCESS", color: "text-emerald-600" },
-          { label: "Failed", value: counts.failed || 0, filter: "FAILED", color: "text-red-600" },
-          { label: "Pending", value: counts.pending || 0, filter: "PENDING", color: "text-blue-600" },
-          { label: "Invalid", value: counts.invalid || 0, filter: "INVALID", color: "text-amber-600" },
-          { label: "Duplicates", value: counts.duplicate || 0, filter: "DUPLICATE", color: "text-slate-600" },
-        ].map((card) => {
-          const isActive = status === card.filter;
-          return (
-            <button
-              key={card.label}
-              type="button"
-              onClick={() => {
-                setStatus(card.filter);
-                setSelectedIds([]);
-                setPage(1);
-              }}
-              className={`rounded-2xl sm:rounded-xl border p-3.5 text-center transition-all cursor-pointer ${
-                isActive
-                  ? "border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#2563EB]/60"
-              }`}
-            >
-              <p className="text-[11px] font-medium text-[var(--text-secondary)]">{card.label}</p>
-              <p className={`text-xl font-bold mt-0.5 ${card.color}`}>
-                {formatNumber(card.value)}
-              </p>
-            </button>
-          );
-        })}
-      </div>
+      {/* Unified Card matching the Bulk Verification reference layout */}
+      <Card className="p-5 sm:p-6 space-y-5">
+        {/* 7 Clickable Status Count Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          {[
+            { label: "Total", value: counts.all || 0, filter: "", color: "text-[var(--text-primary)]" },
+            {
+              label: "Processed",
+              value: (counts.success || 0) + (counts.failed || 0),
+              filter: null,
+              color: "text-[var(--text-primary)]",
+            },
+            { label: "Successful", value: counts.success || 0, filter: "SUCCESS", color: "text-emerald-600" },
+            { label: "Failed", value: counts.failed || 0, filter: "FAILED", color: "text-red-600" },
+            { label: "Pending", value: counts.pending || 0, filter: "PENDING", color: "text-blue-600" },
+            { label: "Invalid", value: counts.invalid || 0, filter: "INVALID", color: "text-amber-600" },
+            { label: "Duplicates", value: counts.duplicate || 0, filter: "DUPLICATE", color: "text-slate-600" },
+          ].map((card) => {
+            const isClickable = card.filter !== null;
+            const isActive = card.filter !== null && status === card.filter;
+            return (
+              <button
+                key={card.label}
+                type="button"
+                disabled={!isClickable}
+                onClick={() => {
+                  if (card.filter === null) return;
+                  setStatus(card.filter);
+                  setSelectedIds([]);
+                  setPage(1);
+                }}
+                className={`rounded-xl border p-3 text-center transition-all ${
+                  isClickable ? "cursor-pointer hover:border-[#2563EB]/60" : "cursor-default"
+                } ${
+                  isActive
+                    ? "border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                }`}
+              >
+                <p className="text-[11px] font-medium text-[var(--text-secondary)]">{card.label}</p>
+                <p className={`text-xl font-bold mt-0.5 ${card.color}`}>
+                  {formatNumber(card.value)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Filter Bar */}
-      <Card className="p-4 mb-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-          <div className="relative lg:col-span-2">
-            <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              placeholder="Search number, ref ID, customer…"
-              className="pl-10 sm:pl-10"
-            />
-          </div>
-          <Select value={operator} onChange={(e) => { setOperator(e.target.value); setPage(1); }}>
-            <option value="">All Operators</option>
-            {SUPPORTED_OPERATORS.map((op) => <option key={op} value={op}>{op}</option>)}
-          </Select>
-          <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            <option value="">All Statuses</option>
-            <option value="SUCCESS">Success</option>
-            <option value="CACHED">Cached</option>
-            <option value="FAILED">Failed</option>
-            <option value="INVALID">Invalid</option>
-            <option value="PENDING">Pending</option>
-            <option value="DUPLICATE">Duplicate</option>
-          </Select>
-          <Select value={mode} onChange={(e) => { setMode(e.target.value); setPage(1); }}>
-            <option value="">All Modes</option>
-            <option value="DEMO">Demo</option>
-            <option value="LIVE">Live</option>
-          </Select>
-          <div className="flex gap-1.5 items-center">
-            <Input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className="text-xs px-2" />
+        {/* Action Bar: Download Excel Dropdown + Direct Reset */}
+        {hasPerm(PERMISSIONS.REPORTS_EXPORT) && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div ref={menuRef} className="relative inline-block">
+              <Button
+                size="sm"
+                variant="primary"
+                loading={downloading}
+                disabled={(counts.all || 0) === 0}
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+              >
+                <Download className="w-4 h-4" />
+                Download Excel
+                <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+              </Button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 mt-2 w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-40 py-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={(counts.all || 0) === 0}
+                    onClick={() =>
+                      void runDownload({ statuses: ["ALL"], fallbackName: "NumberIQ-All-Records.xlsx" })
+                    }
+                    className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <span className="font-medium">All Records</span>
+                    <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
+                      {formatNumber(counts.all || 0)}
+                    </span>
+                  </button>
+
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                  {STATUS_OPTIONS.map((opt) => {
+                    const c = counts[opt.countKey] || 0;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={c === 0}
+                        onClick={() =>
+                          void runDownload({
+                            statuses: [opt.key],
+                            fallbackName: `NumberIQ-${opt.key.toLowerCase()}.xlsx`,
+                          })
+                        }
+                        className="w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <span>{opt.label}</span>
+                        <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] font-semibold">
+                          {formatNumber(c)}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                  <button
+                    type="button"
+                    disabled={(counts.all || 0) === 0}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setCustomOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#2563EB] flex items-center gap-2 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 disabled:opacity-45 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Custom Download
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {selectedIds.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={downloading}
+                onClick={() =>
+                  void runDownload({
+                    statuses: ["ALL"],
+                    useSelected: true,
+                    format: "XLSX",
+                    fallbackName: "NumberIQ-Selected-Records.xlsx",
+                  })
+                }
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Selected ({formatNumber(selectedIds.length)})
+              </Button>
+            )}
+
             {(search || operator || status || mode || dateFrom || dateTo) && (
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                onClick={() => { setSearch(""); setOperator(""); setStatus(""); setMode(""); setDateFrom(""); setDateTo(""); setPage(1); }}
-                title="Clear filters"
+                onClick={() => {
+                  setSearch("");
+                  setOperator("");
+                  setStatus("");
+                  setMode("");
+                  setDateFrom("");
+                  setDateTo("");
+                  setSelectedIds([]);
+                  setPage(1);
+                }}
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
+                Clear Filters
               </Button>
             )}
           </div>
-        </div>
-      </Card>
+        )}
 
-      {/* Data Grid */}
-      <Card className="overflow-hidden">
+        {/* Divider & Section Title + Filters */}
+        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Full Verification Results ({formatNumber(pagination.total)})
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Click any status card above or row below to filter, inspect error details, or download strictly 4-column Excel sheets.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div className="relative lg:col-span-2">
+              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search number, ref ID, customer…"
+                className="pl-10 sm:pl-10"
+              />
+            </div>
+            <Select value={operator} onChange={(e) => { setOperator(e.target.value); setPage(1); }}>
+              <option value="">All Operators</option>
+              {SUPPORTED_OPERATORS.map((op) => <option key={op} value={op}>{op}</option>)}
+            </Select>
+            <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+              <option value="">All Statuses</option>
+              <option value="SUCCESS">Success</option>
+              <option value="CACHED">Cached</option>
+              <option value="FAILED">Failed</option>
+              <option value="INVALID">Invalid</option>
+              <option value="PENDING">Pending</option>
+              <option value="DUPLICATE">Duplicate</option>
+            </Select>
+            <Select value={mode} onChange={(e) => { setMode(e.target.value); setPage(1); }}>
+              <option value="">All Modes</option>
+              <option value="DEMO">Demo</option>
+              <option value="LIVE">Live</option>
+            </Select>
+            <Input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className="text-xs px-2" />
+          </div>
+        </div>
+
+        {/* Data Grid */}
+        <div className="rounded-xl border border-[var(--border-subtle)] overflow-hidden">
         {isLoading ? (
           <div className="p-6 space-y-2">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : rows.length === 0 ? (
@@ -503,6 +587,7 @@ export default function HistoryPage() {
             </div>
           </>
         )}
+        </div>
       </Card>
 
       <Modal
