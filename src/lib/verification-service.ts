@@ -7,8 +7,22 @@ import {
   type ProviderConfigRuntime,
 } from "./datayuge";
 import { executeWay2ApiLookup } from "./way2api";
+import { executeNumverifyLookup } from "./numverify";
+import { executeOfflineValidationLookup } from "./libphonenumber-adapter";
+import {
+  checkCustomerWalletCredits,
+  checkDailySpendLimit,
+  emitIncidentAlert,
+  getEndpointBillingConfig,
+  recordCustomerWalletMovement,
+  recordLedgerEntry,
+  resolveIncident,
+} from "./billing-service";
+import { classifyProviderError } from "./error-classifier";
+import { runWithInFlightDedupe } from "./resilience";
+import type { BillingStatus } from "./response-normalizer";
 
-export type ActiveProviderId = "datayuge" | "way2api";
+export type ActiveProviderId = "datayuge" | "way2api" | "numverify" | "libphonenumber";
 
 export function getActiveProviderName(): ActiveProviderId {
   try {
@@ -18,10 +32,16 @@ export function getActiveProviderName(): ActiveProviderId {
       .get() as { value_json: string } | undefined;
     if (row?.value_json) {
       const parsed = JSON.parse(row.value_json);
-      if (parsed === "way2api") return "way2api";
+      if (parsed === "way2api" || parsed === "numverify" || parsed === "libphonenumber" || parsed === "datayuge") {
+        return parsed;
+      }
     }
   } catch {
     // Fallback to default provider
+  }
+  const envDefault = (process.env.DEFAULT_API_PROVIDER || process.env.ACTIVE_OPERATOR_PROVIDER || "").toLowerCase();
+  if (envDefault === "way2api" || envDefault === "numverify" || envDefault === "libphonenumber") {
+    return envDefault;
   }
   return "datayuge";
 }
@@ -86,12 +106,14 @@ export function getProviderConfigByName(providerName: ActiveProviderId): Provide
       apiKey = null;
     }
   }
-  // Always fall back to environment variables if DB key is missing or undecryptable after restart/key rotation
+  // Always fall back ONLY to this provider's own environment variable (NEVER cross-contaminate keys!)
   if (!apiKey) {
     if (providerName === "datayuge" && process.env.DATAYUGE_API_KEY?.trim()) {
       apiKey = process.env.DATAYUGE_API_KEY.trim();
     } else if (providerName === "way2api" && process.env.WAY2API_API_KEY?.trim()) {
       apiKey = process.env.WAY2API_API_KEY.trim();
+    } else if (providerName === "numverify" && process.env.NUMVERIFY_API_KEY?.trim()) {
+      apiKey = process.env.NUMVERIFY_API_KEY.trim();
     }
   }
 
@@ -100,12 +122,22 @@ export function getProviderConfigByName(providerName: ActiveProviderId): Provide
     apiVersion: row.api_version === "V1" ? "V1" : "V4",
     baseUrl:
       row.base_url ||
-      (providerName === "way2api" ? "https://app.way2api.com" : "https://api.datayuge.com"),
+      (providerName === "way2api"
+        ? "https://app.way2api.com"
+        : providerName === "numverify"
+          ? "https://apilayer.net/api"
+          : providerName === "libphonenumber"
+            ? "https://offline.local"
+            : "https://api.datayuge.com"),
     apiPath:
       row.api_path ||
       (providerName === "way2api"
         ? "/api/v1/operator-circle/check"
-        : process.env.DATAYUGE_API_PATH || null),
+        : providerName === "numverify"
+          ? "/validate"
+          : providerName === "libphonenumber"
+            ? "/validate"
+            : process.env.DATAYUGE_API_PATH || null),
     apiKey,
     httpMethod: row.http_method || (providerName === "way2api" ? "POST" : "GET"),
     timeoutMs: row.timeout_ms || 30000,
@@ -132,14 +164,22 @@ export function getActiveDatayugeConfig() {
 
 export function getActiveProviderLabel(): string {
   const cfg = getActiveDatayugeConfig();
+  if (cfg.providerName === "libphonenumber") {
+    return "libphonenumber · Offline";
+  }
   if (cfg.demoMode) {
-    return cfg.providerName === "way2api" ? "Demo · Way2API" : "Demo Mode";
+    if (cfg.providerName === "way2api") return "Demo · Way2API";
+    if (cfg.providerName === "numverify") return "Demo · Numverify";
+    return "Demo Mode";
   }
   if (!cfg.isEnabled || !cfg.apiKey) {
     return "Not Configured";
   }
   if (cfg.providerName === "way2api") {
     return "Way2API · Live";
+  }
+  if (cfg.providerName === "numverify") {
+    return "Numverify · Live";
   }
   return `Datayuge · ${cfg.apiVersion}`;
 }
@@ -234,6 +274,12 @@ export interface PerformLookupOutput {
   verifiedAt: string;
   errorCode: string | null;
   errorMessage: string | null;
+  userMessage?: string | null;
+  adminMessage?: string | null;
+  billingStatus?: BillingStatus;
+  providerCharged?: boolean | null;
+  requiresReconciliation?: boolean;
+  deduplicated?: boolean;
   rawResponse?: Record<string, unknown> | null;
   previousVerification?: {
     verifiedAt: string;
@@ -511,10 +557,173 @@ export async function performSingleVerification(params: {
     };
   }
 
+  // Pre-flight 1: Check endpoint pause state (API Control Center)
+  const apiService = cfg.providerName === "way2api" ? "operator-circle" : "operator-lookup";
+  const billingCfg = getEndpointBillingConfig(cfg.providerName, apiService);
+  if (!cfg.demoMode && billingCfg?.isPaused) {
+    const classified = classifyProviderError({ providerName: cfg.providerName, isServicePaused: true });
+    recordLedgerEntry({
+      requestId,
+      requestRef,
+      userId: params.userId,
+      agencyId: params.agencyId,
+      providerName: cfg.providerName,
+      apiService,
+      lookupMode: expectedMode,
+      requestStatus: "FAILED",
+      internalErrorCode: classified.code,
+      providerCharged: false,
+      billingStatus: "UNCHARGED",
+      userMessage: classified.userMessage,
+      adminMessage: classified.adminMessage,
+      durationMs: 1,
+    });
+    return {
+      requestId,
+      requestRef,
+      originalNumber: norm.original,
+      normalizedNumber: norm.normalized,
+      country: "India (+91)",
+      formatValid: true,
+      validationError: null,
+      status: "FAILED",
+      rawOperator: null,
+      normalizedOperator: "Unknown",
+      telecomCircle: "Not Available",
+      numberType: "Not Available",
+      mnpStatus: "Not Available",
+      providerOrderId: null,
+      providerName: cfg.providerName,
+      apiVersion: cfg.apiVersion,
+      lookupMode: expectedMode,
+      isCached: false,
+      processingMs: 1,
+      verifiedAt: ts,
+      errorCode: classified.code,
+      errorMessage: classified.userMessage,
+      userMessage: classified.userMessage,
+      adminMessage: classified.adminMessage,
+      billingStatus: "UNCHARGED",
+      providerCharged: false,
+      rawResponse: null,
+      previousVerification,
+    };
+  }
+
+  // Pre-flight 2: Separate NumberIQ customer wallet check (only when enforce_balance is ON)
+  if (!cfg.demoMode && billingCfg && billingCfg.customerUnitPricePaise > 0) {
+    const walletCheck = checkCustomerWalletCredits(params.agencyId || null, billingCfg.customerUnitPricePaise);
+    if (!walletCheck.allowed) {
+      const classified = classifyProviderError({
+        providerName: cfg.providerName,
+        isCustomerCreditError: true,
+        providerMessage: walletCheck.reason,
+      });
+      recordLedgerEntry({
+        requestId,
+        requestRef,
+        userId: params.userId,
+        agencyId: params.agencyId,
+        providerName: cfg.providerName,
+        apiService,
+        lookupMode: expectedMode,
+        requestStatus: "FAILED",
+        internalErrorCode: classified.code,
+        providerCharged: false,
+        billingStatus: "UNCHARGED",
+        userMessage: classified.userMessage,
+        adminMessage: classified.adminMessage,
+        durationMs: 1,
+      });
+      return {
+        requestId,
+        requestRef,
+        originalNumber: norm.original,
+        normalizedNumber: norm.normalized,
+        country: "India (+91)",
+        formatValid: true,
+        validationError: null,
+        status: "FAILED",
+        rawOperator: null,
+        normalizedOperator: "Unknown",
+        telecomCircle: "Not Available",
+        numberType: "Not Available",
+        mnpStatus: "Not Available",
+        providerOrderId: null,
+        providerName: cfg.providerName,
+        apiVersion: cfg.apiVersion,
+        lookupMode: expectedMode,
+        isCached: false,
+        processingMs: 1,
+        verifiedAt: ts,
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        userMessage: classified.userMessage,
+        adminMessage: classified.adminMessage,
+        billingStatus: "UNCHARGED",
+        providerCharged: false,
+        rawResponse: null,
+        previousVerification,
+      };
+    }
+  }
+
+  // Pre-flight 3: Check endpoint daily spend limit (paise)
+  if (!cfg.demoMode) {
+    const spendCheck = checkDailySpendLimit(cfg.providerName, apiService);
+    if (spendCheck.exceeded) {
+      const classified = classifyProviderError({
+        providerName: cfg.providerName,
+        isQuotaError: true,
+        providerMessage: spendCheck.reason,
+      });
+      emitIncidentAlert({
+        incidentKey: `daily_spend_limit:${cfg.providerName}:${apiService}`,
+        category: "SPENDING_LIMIT",
+        severity: "WARNING",
+        title: "Daily Spending Limit Reached",
+        message: spendCheck.reason || "Daily endpoint spending limit reached.",
+        cooldownMinutes: 60,
+      });
+      return {
+        requestId,
+        requestRef,
+        originalNumber: norm.original,
+        normalizedNumber: norm.normalized,
+        country: "India (+91)",
+        formatValid: true,
+        validationError: null,
+        status: "FAILED",
+        rawOperator: null,
+        normalizedOperator: "Unknown",
+        telecomCircle: "Not Available",
+        numberType: "Not Available",
+        mnpStatus: "Not Available",
+        providerOrderId: null,
+        providerName: cfg.providerName,
+        apiVersion: cfg.apiVersion,
+        lookupMode: expectedMode,
+        isCached: false,
+        processingMs: 1,
+        verifiedAt: ts,
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        userMessage: classified.userMessage,
+        adminMessage: classified.adminMessage,
+        billingStatus: "UNCHARGED",
+        providerCharged: false,
+        rawResponse: null,
+        previousVerification,
+      };
+    }
+  }
+
   // Execute strictly the single active provider (never both, never failover)
-  const exec =
+  // Wrapped with in-flight deduplication to prevent double-click / concurrent duplicate paid calls
+  const dedupeKey = `${cfg.providerName}:${expectedMode}:${params.agencyId || "global"}:${norm.normalized}`;
+  const { result: exec, deduplicated } = await runWithInFlightDedupe(dedupeKey, async () =>
     cfg.providerName === "way2api"
-      ? await executeWay2ApiLookup(norm.normalized, {
+      ? executeWay2ApiLookup(norm.normalized!, {
           providerName: "way2api",
           baseUrl: cfg.baseUrl,
           apiPath: cfg.apiPath || "/api/v1/operator-circle/check",
@@ -527,16 +736,113 @@ export async function performSingleVerification(params: {
           demoMode: cfg.demoMode,
           isEnabled: cfg.isEnabled,
         })
-      : {
-          ...(await executeOperatorLookup(norm.normalized, cfg)),
-          numberType: "Not Available",
-          orderId: null as string | null,
-          charged: null as boolean | null,
-        };
+      : cfg.providerName === "numverify"
+        ? executeNumverifyLookup(norm.normalized!, {
+            providerName: "numverify",
+            baseUrl: cfg.baseUrl || "https://apilayer.net/api",
+            apiPath: cfg.apiPath || "/validate",
+            apiKey: cfg.apiKey,
+            accountType: (cfg.baseUrl || "").toLowerCase().includes("api.apilayer.com")
+              ? "APILAYER_MARKETPLACE"
+              : "DIRECT",
+            countryCode: "IN",
+            timeoutMs: cfg.timeoutMs,
+            maxConcurrency: cfg.maxConcurrency,
+            rateLimitPerMinute: cfg.rateLimitPerMinute,
+            retryLimit: cfg.retryLimit,
+            demoMode: cfg.demoMode,
+            isEnabled: cfg.isEnabled,
+          })
+        : cfg.providerName === "libphonenumber"
+          ? executeOfflineValidationLookup(norm.normalized!)
+          : {
+              ...(await executeOperatorLookup(norm.normalized!, cfg)),
+              numberType: "Not Available",
+              orderId: null as string | null,
+              charged: null as boolean | null,
+              providerMessageCode: null as string | null,
+              userMessage: null as string | null,
+              adminMessage: null as string | null,
+              billingStatus: undefined as BillingStatus | undefined,
+              requiresReconciliation: false,
+            }
+  );
   const status: "SUCCESS" | "FAILED" = exec.success ? "SUCCESS" : "FAILED";
   const freshUntil = exec.success
     ? new Date(Date.now() + cfg.cacheDurationHours * 3600 * 1000).toISOString()
     : null;
+
+  const billingStatus: BillingStatus =
+    exec.billingStatus ||
+    (exec.lookupMode === "DEMO"
+      ? "UNCHARGED"
+      : exec.charged === true
+        ? "CHARGED"
+        : exec.charged === false
+          ? "UNCHARGED"
+          : "CHARGE_UNKNOWN");
+  const isActuallyBillable =
+    exec.lookupMode === "LIVE" && (exec.charged === true || (exec.charged === null && exec.success));
+  const estimatedCostPaise =
+    billingCfg?.providerUnitCostPaise !== null && billingCfg?.providerUnitCostPaise !== undefined
+      ? billingCfg.providerUnitCostPaise
+      : cfg.estimatedCostPerReq > 0
+        ? Math.round(cfg.estimatedCostPerReq * 100)
+        : null;
+  const customerChargePaise =
+    exec.lookupMode === "LIVE" && exec.success && billingCfg ? billingCfg.customerUnitPricePaise : 0;
+
+  // Deduplicated incident alerts for critical provider issues & recovery
+  if (exec.lookupMode === "LIVE") {
+    if (exec.success) {
+      resolveIncident(
+        `provider_balance:${cfg.providerName}`,
+        `${cfg.providerName === "way2api" ? "Way2API" : "Datayuge"} Service Recovered`,
+        "Live operator verification succeeded again after a previous balance incident."
+      );
+      resolveIncident(
+        `provider_auth:${cfg.providerName}`,
+        `${cfg.providerName === "way2api" ? "Way2API" : "Datayuge"} Authentication Recovered`,
+        "Live API requests are now authenticating successfully."
+      );
+    } else if (exec.errorCode === "PROVIDER_INSUFFICIENT_BALANCE" || exec.errorCode === "TRIAL_CREDITS_EXHAUSTED") {
+      emitIncidentAlert({
+        incidentKey: `provider_balance:${cfg.providerName}`,
+        category: "PROVIDER_BALANCE",
+        severity: "CRITICAL",
+        title: "Provider Wallet Balance Exhausted",
+        message: exec.adminMessage || exec.errorMessage || "Way2API reported insufficient balance.",
+        cooldownMinutes: 60,
+      });
+    } else if (exec.errorCode === "INVALID_API_KEY" || exec.errorCode === "MISSING_API_KEY" || exec.errorCode === "IP_RESTRICTION") {
+      emitIncidentAlert({
+        incidentKey: `provider_auth:${cfg.providerName}`,
+        category: "API_AUTH",
+        severity: "CRITICAL",
+        title: "API Credential / IP Error",
+        message: exec.adminMessage || exec.errorMessage || "Provider rejected API credentials.",
+        cooldownMinutes: 30,
+      });
+    } else if (exec.errorCode === "API_PERMISSION_DENIED" || exec.errorCode === "API_SUBSCRIPTION_UNAVAILABLE") {
+      emitIncidentAlert({
+        incidentKey: `provider_perm:${cfg.providerName}:${apiService}`,
+        category: "API_PERMISSION",
+        severity: "CRITICAL",
+        title: "API Access Denied",
+        message: exec.adminMessage || exec.errorMessage || "Provider denied endpoint access.",
+        cooldownMinutes: 60,
+      });
+    } else if (exec.errorCode === "REQUEST_TIMEOUT") {
+      emitIncidentAlert({
+        incidentKey: `provider_reconcile:${cfg.providerName}`,
+        category: "RECONCILIATION",
+        severity: "WARNING",
+        title: "Pending Billing Reconciliation",
+        message: `One or more ${cfg.providerName} requests timed out with UNKNOWN billing status. Reconcile in API Control Center before retrying.`,
+        cooldownMinutes: 60,
+      });
+    }
+  }
 
   db.prepare(`
     INSERT INTO verification_requests (
@@ -598,8 +904,9 @@ export async function performSingleVerification(params: {
     INSERT INTO api_usage_logs (
       id, agency_id, user_id, job_id, request_ref, provider_name, api_version,
       lookup_mode, http_status, duration_ms, success, is_cached, is_duplicate_saved,
-      billable_estimate, estimated_cost, error_code, error_message, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
+      billable_estimate, estimated_cost, error_code, error_message,
+      internal_error_code, billing_status, provider_charged, provider_order_id, api_service, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     newId("usg"),
     params.agencyId || null,
@@ -612,12 +919,60 @@ export async function performSingleVerification(params: {
     exec.httpStatus,
     exec.durationMs,
     exec.success ? 1 : 0,
-    exec.lookupMode === "LIVE" ? 1 : 0,
-    exec.lookupMode === "LIVE" ? cfg.estimatedCostPerReq : 0,
+    deduplicated ? 1 : 0,
+    isActuallyBillable ? 1 : 0,
+    isActuallyBillable && estimatedCostPaise !== null ? Number((estimatedCostPaise / 100).toFixed(4)) : 0,
     exec.errorCode,
     exec.errorMessage,
+    exec.errorCode,
+    billingStatus,
+    exec.charged === null ? null : exec.charged ? 1 : 0,
+    exec.orderId || null,
+    apiService,
     ts
   );
+
+  // Append-only API Transaction Ledger entry (never assumes unknown amounts)
+  recordLedgerEntry({
+    requestId,
+    requestRef,
+    userId: params.userId,
+    agencyId: params.agencyId,
+    providerName: exec.providerName,
+    apiService,
+    lookupMode: exec.lookupMode,
+    requestStatus: status,
+    internalErrorCode: exec.errorCode,
+    providerMessageCode: exec.providerMessageCode || null,
+    providerOrderId: exec.orderId || null,
+    httpStatus: exec.httpStatus,
+    providerCharged: exec.charged,
+    actualChargePaise: null, // Provider response does not expose exact currency amount
+    estimatedCostPaise: isActuallyBillable ? estimatedCostPaise : 0,
+    customerChargePaise,
+    currency: billingCfg?.currency || "INR",
+    billingStatus,
+    userMessage: exec.userMessage || null,
+    adminMessage: exec.adminMessage || exec.errorMessage || null,
+    durationMs: exec.durationMs,
+    isCached: false,
+  });
+
+  // Charge separate NumberIQ customer wallet ONLY if enabled & applicable (never mutates provider wallet)
+  if (exec.lookupMode === "LIVE" && exec.success && params.agencyId && customerChargePaise > 0) {
+    try {
+      recordCustomerWalletMovement({
+        agencyId: params.agencyId,
+        requestId,
+        txType: "DEBIT",
+        amountPaise: customerChargePaise,
+        description: `Operator lookup ${requestRef} (${apiService})`,
+        createdById: params.userId,
+      });
+    } catch (walletErr) {
+      console.error("[customer_wallet_debit_error]", walletErr);
+    }
+  }
 
   // Optionally save/update contact database record
   if (params.saveToContacts && norm.normalized) {
@@ -695,6 +1050,12 @@ export async function performSingleVerification(params: {
     verifiedAt: ts,
     errorCode: exec.errorCode,
     errorMessage: exec.errorMessage,
+    userMessage: exec.userMessage || null,
+    adminMessage: exec.adminMessage || exec.errorMessage || null,
+    billingStatus,
+    providerCharged: exec.charged,
+    requiresReconciliation: Boolean(exec.requiresReconciliation),
+    deduplicated,
     rawResponse: params.includeRawResponse ? exec.rawResponse : null,
     previousVerification,
   };

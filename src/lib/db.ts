@@ -460,6 +460,174 @@ function initSchema(db: DatabaseSync) {
       description TEXT,
       updated_at TEXT NOT NULL
     );
+
+    -- Endpoint-specific dynamic billing configuration (amounts stored in integer minor units / paise)
+    CREATE TABLE IF NOT EXISTS api_billing_configs (
+      id TEXT PRIMARY KEY,
+      provider_name TEXT NOT NULL,
+      api_service TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      billing_mode TEXT NOT NULL DEFAULT 'VARIABLE',
+      provider_unit_cost_paise INTEGER,
+      customer_unit_price_paise INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      charge_on_negative INTEGER NOT NULL DEFAULT 0,
+      charge_on_failure INTEGER NOT NULL DEFAULT 0,
+      trial_credits_note TEXT,
+      is_paused INTEGER NOT NULL DEFAULT 0,
+      daily_spend_limit_paise INTEGER,
+      low_balance_alert_paise INTEGER,
+      notes TEXT,
+      updated_by_user_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(provider_name, api_service)
+    );
+
+    -- Separate Provider Wallet state (never conflated with NumberIQ customer credits)
+    CREATE TABLE IF NOT EXISTS provider_wallet_state (
+      id TEXT PRIMARY KEY,
+      provider_name TEXT NOT NULL UNIQUE,
+      balance_paise INTEGER,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      balance_source TEXT NOT NULL DEFAULT 'UNAVAILABLE',
+      trial_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+      trial_note TEXT,
+      last_sync_at TEXT,
+      last_sync_status TEXT NOT NULL DEFAULT 'UNAVAILABLE',
+      last_sync_message TEXT,
+      low_balance_threshold_paise INTEGER,
+      updated_at TEXT NOT NULL
+    );
+
+    -- Separate NumberIQ Customer / Agency Wallet
+    CREATE TABLE IF NOT EXISTS customer_wallets (
+      id TEXT PRIMARY KEY,
+      agency_id TEXT NOT NULL UNIQUE,
+      balance_paise INTEGER NOT NULL DEFAULT 0,
+      credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      enforce_balance INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (agency_id) REFERENCES agencies(id) ON DELETE CASCADE
+    );
+
+    -- Append-only Customer Wallet Credit Transactions
+    CREATE TABLE IF NOT EXISTS customer_wallet_transactions (
+      id TEXT PRIMARY KEY,
+      wallet_id TEXT NOT NULL,
+      agency_id TEXT NOT NULL,
+      request_id TEXT,
+      tx_type TEXT NOT NULL,
+      amount_paise INTEGER NOT NULL,
+      balance_after_paise INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      description TEXT,
+      created_by_id TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (wallet_id) REFERENCES customer_wallets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cwt_agency ON customer_wallet_transactions(agency_id, created_at);
+
+    -- Permanent Append-Only API Transaction Ledger
+    CREATE TABLE IF NOT EXISTS api_transaction_ledger (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      request_ref TEXT,
+      idempotency_key TEXT UNIQUE,
+      user_id TEXT,
+      agency_id TEXT,
+      provider_name TEXT NOT NULL,
+      api_service TEXT NOT NULL DEFAULT 'operator-circle',
+      lookup_mode TEXT NOT NULL DEFAULT 'LIVE',
+      request_status TEXT NOT NULL DEFAULT 'PENDING',
+      internal_error_code TEXT,
+      provider_message_code TEXT,
+      provider_order_id TEXT,
+      http_status INTEGER,
+      provider_charged INTEGER,
+      provider_charge_paise INTEGER,
+      estimated_cost_paise INTEGER,
+      customer_charge_paise INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      billing_status TEXT NOT NULL DEFAULT 'PENDING',
+      refund_status TEXT NOT NULL DEFAULT 'NONE',
+      user_message TEXT,
+      admin_message TEXT,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      is_cached INTEGER NOT NULL DEFAULT 0,
+      reconciled_at TEXT,
+      reconciled_by TEXT,
+      reconcile_note TEXT,
+      created_at TEXT NOT NULL,
+      completed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_ledger_created ON api_transaction_ledger(created_at);
+    CREATE INDEX IF NOT EXISTS idx_ledger_provider ON api_transaction_ledger(provider_name, billing_status);
+    CREATE INDEX IF NOT EXISTS idx_ledger_agency ON api_transaction_ledger(agency_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ledger_request ON api_transaction_ledger(request_id);
+
+    -- Notification incident deduplication & cooldown
+    CREATE TABLE IF NOT EXISTS notification_incidents (
+      id TEXT PRIMARY KEY,
+      incident_key TEXT NOT NULL UNIQUE,
+      category TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'WARNING',
+      last_notified_at TEXT NOT NULL,
+      occurrence_count INTEGER NOT NULL DEFAULT 1,
+      cooldown_minutes INTEGER NOT NULL DEFAULT 30,
+      is_resolved INTEGER NOT NULL DEFAULT 0,
+      resolved_at TEXT,
+      last_message TEXT
+    );
+
+    -- Smart Multi-Provider Routing Engine rules
+    CREATE TABLE IF NOT EXISTS api_routing_rules (
+      id TEXT PRIMARY KEY,
+      api_service TEXT NOT NULL UNIQUE,
+      routing_mode TEXT NOT NULL DEFAULT 'PRIMARY',
+      primary_provider TEXT NOT NULL DEFAULT 'way2api',
+      fallback_providers_json TEXT NOT NULL DEFAULT '[]',
+      auto_failover_enabled INTEGER NOT NULL DEFAULT 0,
+      max_failover_attempts INTEGER NOT NULL DEFAULT 1,
+      allow_failover_only_uncharged INTEGER NOT NULL DEFAULT 1,
+      updated_by_user_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    -- Provider Priority & Custom REST metadata (extends provider_configurations without altering existing rows)
+    CREATE TABLE IF NOT EXISTS api_provider_metadata (
+      id TEXT PRIMARY KEY,
+      provider_name TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      auth_type TEXT NOT NULL DEFAULT 'BEARER',
+      supported_services_json TEXT NOT NULL DEFAULT '["operator-circle"]',
+      priority INTEGER NOT NULL DEFAULT 1,
+      docs_url TEXT,
+      is_custom INTEGER NOT NULL DEFAULT 0,
+      request_template_json TEXT,
+      response_mapping_json TEXT,
+      monthly_spend_limit_paise INTEGER,
+      updated_at TEXT NOT NULL
+    );
+
+    -- Failover History Audit Trail
+    CREATE TABLE IF NOT EXISTS api_failover_events (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      request_ref TEXT,
+      api_service TEXT NOT NULL,
+      from_provider TEXT NOT NULL,
+      to_provider TEXT NOT NULL,
+      reason_code TEXT NOT NULL,
+      from_billing_status TEXT NOT NULL,
+      to_status TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_failover_created ON api_failover_events(created_at);
   `);
 }
 
@@ -510,15 +678,25 @@ function seedDefaults(db: DatabaseSync) {
   }
 
   // Resolve optional env-driven provider bootstrap (prevents Live -> Demo reset on ephemeral hosts like Render Free)
+  const rawEnvProvider = (process.env.DEFAULT_API_PROVIDER || process.env.ACTIVE_OPERATOR_PROVIDER || "").toLowerCase();
   const envActiveProvider =
-    (process.env.ACTIVE_OPERATOR_PROVIDER || "").toLowerCase() === "way2api"
+    rawEnvProvider === "way2api"
       ? "way2api"
-      : "datayuge";
+      : rawEnvProvider === "numverify"
+        ? "numverify"
+        : rawEnvProvider === "libphonenumber"
+          ? "libphonenumber"
+          : "datayuge";
   const envDemoMode = (process.env.DEMO_MODE || "true").toLowerCase() !== "false";
   const envWay2ApiKey = (process.env.WAY2API_API_KEY || "").trim();
   const envWay2ApiKeyEnc = envWay2ApiKey ? encryptSecret(envWay2ApiKey) : null;
   const envWay2ApiLast4 = envWay2ApiKey ? envWay2ApiKey.slice(-4) : null;
   const envWay2ApiLive = !envDemoMode && envActiveProvider === "way2api" && Boolean(envWay2ApiKey);
+
+  const envNumverifyKey = (process.env.NUMVERIFY_API_KEY || "").trim();
+  const envNumverifyKeyEnc = envNumverifyKey ? encryptSecret(envNumverifyKey) : null;
+  const envNumverifyLast4 = envNumverifyKey ? envNumverifyKey.slice(-4) : null;
+  const envNumverifyLive = !envDemoMode && envActiveProvider === "numverify" && Boolean(envNumverifyKey);
 
   const envDatayugeKey = (process.env.DATAYUGE_API_KEY || "").trim();
   const envDatayugeKeyEnc = envDatayugeKey ? encryptSecret(envDatayugeKey) : null;
@@ -591,6 +769,69 @@ function seedDefaults(db: DatabaseSync) {
     ts
   );
 
+  // Seed Numverify provider configuration (independent — access_key query or APILayer apikey header)
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_configurations (
+      id, provider_name, api_type, api_version, base_url, api_path, api_key_encrypted, api_key_last4, http_method,
+      timeout_ms, max_concurrency, rate_limit_per_minute, max_daily_requests, max_monthly_requests,
+      retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
+      is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
+    ) VALUES (?, 'numverify', 'OPERATOR_LOOKUP', 'V1', ?, ?, ?, ?, 'GET',
+      30000, 3, 60, 1000, 10000, 2, 168, 0, 'INR',
+      ?, ?, ?, ?, ?, ?)
+  `).run(
+    "cfg_numverify",
+    process.env.NUMVERIFY_BASE_URL || "https://apilayer.net/api",
+    process.env.NUMVERIFY_API_PATH || "/validate",
+    envNumverifyKeyEnc,
+    envNumverifyLast4,
+    envNumverifyLive ? 1 : 0,
+    envNumverifyLive ? 0 : 1,
+    envNumverifyLive ? "CONFIGURED" : "NOT_CONFIGURED",
+    envNumverifyLive
+      ? "Loaded from NUMVERIFY_API_KEY environment variable."
+      : "Numverify credentials have not been configured yet.",
+    ts,
+    ts
+  );
+
+  // Seed offline Google libphonenumber validation provider
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_configurations (
+      id, provider_name, api_type, api_version, base_url, api_path, http_method,
+      timeout_ms, max_concurrency, rate_limit_per_minute, max_daily_requests, max_monthly_requests,
+      retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
+      is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
+    ) VALUES (?, 'libphonenumber', 'FORMAT_VALIDATION', 'V1', 'https://offline.local', '/validate', 'GET',
+      5000, 10, 5000, 100000, 3000000, 0, 168, 0, 'INR',
+      1, 0, 'CONNECTED', 'Offline Indian mobile number format validation (no external API required).', ?, ?)
+  `).run("cfg_libphonenumber", ts, ts);
+
+  // Ensure existing DB rows stay hydrated from env vars across restarts/redeploys (never wipe saved DB keys)
+  if (envNumverifyKey) {
+    const nvRow = db
+      .prepare("SELECT api_key_encrypted FROM provider_configurations WHERE provider_name = 'numverify'")
+      .get() as { api_key_encrypted: string | null } | undefined;
+    if (nvRow && !nvRow.api_key_encrypted) {
+      db.prepare(`
+        UPDATE provider_configurations
+        SET api_key_encrypted = ?, api_key_last4 = ?,
+            is_enabled = CASE WHEN ? = 1 THEN 1 ELSE is_enabled END,
+            demo_mode = CASE WHEN ? = 1 THEN 0 ELSE demo_mode END,
+            last_health_status = CASE WHEN ? = 1 THEN 'CONFIGURED' ELSE last_health_status END,
+            updated_at = ?
+        WHERE provider_name = 'numverify'
+      `).run(
+        envNumverifyKeyEnc,
+        envNumverifyLast4,
+        envNumverifyLive ? 1 : 0,
+        envNumverifyLive ? 1 : 0,
+        envNumverifyLive ? 1 : 0,
+        ts
+      );
+    }
+  }
+
   // Ensure existing DB rows stay hydrated from env vars across restarts/redeploys (never wipe saved DB keys)
   if (envWay2ApiKey) {
     const w2Row = db
@@ -625,6 +866,11 @@ function seedDefaults(db: DatabaseSync) {
     "ALTER TABLE verification_job_items ADD COLUMN last_retry_at TEXT",
     "ALTER TABLE verification_job_items ADD COLUMN last_error_message TEXT",
     "ALTER TABLE verification_job_items ADD COLUMN retry_status TEXT",
+    "ALTER TABLE api_usage_logs ADD COLUMN internal_error_code TEXT",
+    "ALTER TABLE api_usage_logs ADD COLUMN billing_status TEXT",
+    "ALTER TABLE api_usage_logs ADD COLUMN provider_charged INTEGER",
+    "ALTER TABLE api_usage_logs ADD COLUMN provider_order_id TEXT",
+    "ALTER TABLE api_usage_logs ADD COLUMN api_service TEXT",
   ];
   for (const stmt of alterStatements) {
     try {
@@ -633,6 +879,116 @@ function seedDefaults(db: DatabaseSync) {
       // Column already exists
     }
   }
+
+  // Seed default endpoint-specific billing configs (no hardcoded fake pricing — NULL means unknown/not disclosed by provider)
+  db.prepare(`
+    INSERT OR IGNORE INTO api_billing_configs (
+      id, provider_name, api_service, display_name, billing_mode,
+      provider_unit_cost_paise, customer_unit_price_paise, currency,
+      charge_on_negative, charge_on_failure, trial_credits_note, is_paused,
+      daily_spend_limit_paise, low_balance_alert_paise, notes, created_at, updated_at
+    ) VALUES (?, 'way2api', 'operator-circle', 'Way2API Operator & Circle Check', 'VARIABLE',
+      NULL, 0, 'INR', 1, 0,
+      'Way2API grants one-time free trial credits on select APIs; pricing and balance are not exposed via public API. Configure manually based on your Way2API dashboard.',
+      0, NULL, NULL,
+      'Respects provider charged flag (true/false) on every response. Provider cost stays unknown until configured or reconciled.',
+      ?, ?)
+  `).run("bill_way2api_op", ts, ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO api_billing_configs (
+      id, provider_name, api_service, display_name, billing_mode,
+      provider_unit_cost_paise, customer_unit_price_paise, currency,
+      charge_on_negative, charge_on_failure, trial_credits_note, is_paused,
+      daily_spend_limit_paise, low_balance_alert_paise, notes, created_at, updated_at
+    ) VALUES (?, 'datayuge', 'operator-lookup', 'Datayuge Operator Lookup', 'VARIABLE',
+      NULL, 0, 'INR', 0, 0,
+      'Datayuge does not return a charged flag or wallet balance. Configure unit cost manually if desired (labeled as estimate).',
+      0, NULL, NULL,
+      'Estimated costs only; reconcile against provider invoice.',
+      ?, ?)
+  `).run("bill_datayuge_op", ts, ts);
+
+  // Seed separate Provider Wallet state (UNAVAILABLE by default — never fake a balance)
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_wallet_state (
+      id, provider_name, balance_paise, currency, balance_source, trial_status,
+      trial_note, last_sync_status, last_sync_message, updated_at
+    ) VALUES (?, 'way2api', NULL, 'INR', 'UNAVAILABLE', 'UNKNOWN',
+      'Way2API does not document an official wallet balance API. Check balance in app.way2api.com or update manually.',
+      'UNAVAILABLE', 'No official balance endpoint documented by Way2API.', ?)
+  `).run("wallet_way2api", ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_wallet_state (
+      id, provider_name, balance_paise, currency, balance_source, trial_status,
+      trial_note, last_sync_status, last_sync_message, updated_at
+    ) VALUES (?, 'datayuge', NULL, 'INR', 'UNAVAILABLE', 'UNKNOWN',
+      'Datayuge does not expose a wallet balance API.',
+      'UNAVAILABLE', 'No official balance endpoint documented by Datayuge.', ?)
+  `).run("wallet_datayuge", ts);
+
+  // Seed default Customer Wallet for primary agency (enforce_balance=0 by default so existing workflows never break unexpectedly)
+  db.prepare(`
+    INSERT OR IGNORE INTO customer_wallets (
+      id, agency_id, balance_paise, credit_limit_paise, currency, enforce_balance, updated_at, created_at
+    ) VALUES (?, ?, 0, 0, 'INR', 0, ?, ?)
+  `).run("cwallet_primary", primaryAgencyId, ts, ts);
+
+  // Seed default Smart Routing rule (strictly PRIMARY with auto_failover_enabled=0 by default to preserve current single-provider behavior)
+  db.prepare(`
+    INSERT OR IGNORE INTO api_routing_rules (
+      id, api_service, routing_mode, primary_provider, fallback_providers_json,
+      auto_failover_enabled, max_failover_attempts, allow_failover_only_uncharged,
+      created_at, updated_at
+    ) VALUES (?, 'operator-lookup', 'PRIMARY', ?, '[]', 0, 1, 1, ?, ?)
+  `).run("route_operator_lookup", envActiveProvider, ts, ts);
+
+  // Seed provider metadata for built-in providers
+  db.prepare(`
+    INSERT OR IGNORE INTO api_provider_metadata (
+      id, provider_name, display_name, auth_type, supported_services_json, priority, docs_url, is_custom, updated_at
+    ) VALUES (?, 'way2api', 'Way2API', 'BEARER', '["operator-circle","operator-lookup"]', 1, 'https://app.way2api.com/documentation/operator-circle', 0, ?)
+  `).run("pmeta_way2api", ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO api_provider_metadata (
+      id, provider_name, display_name, auth_type, supported_services_json, priority, docs_url, is_custom, updated_at
+    ) VALUES (?, 'datayuge', 'Datayuge', 'API_KEY_QUERY', '["operator-lookup"]', 2, 'https://datayuge.com/docs/operator-detection-v4/', 0, ?)
+  `).run("pmeta_datayuge", ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO api_provider_metadata (
+      id, provider_name, display_name, auth_type, supported_services_json, priority, docs_url, is_custom, updated_at
+    ) VALUES (?, 'numverify', 'Numverify', 'ACCESS_KEY_QUERY', '["operator-lookup","number-validation"]', 3, 'https://numverify.com/documentation', 0, ?)
+  `).run("pmeta_numverify", ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO api_provider_metadata (
+      id, provider_name, display_name, auth_type, supported_services_json, priority, docs_url, is_custom, updated_at
+    ) VALUES (?, 'libphonenumber', 'Google libphonenumber (Offline)', 'NONE', '["number-validation"]', 4, 'https://github.com/google/libphonenumber', 0, ?)
+  `).run("pmeta_libphonenumber", ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO api_billing_configs (
+      id, provider_name, api_service, display_name, billing_mode,
+      provider_unit_cost_paise, customer_unit_price_paise, currency,
+      charge_on_negative, charge_on_failure, trial_credits_note, is_paused,
+      created_at, updated_at
+    ) VALUES (?, 'numverify', 'operator-lookup', 'Numverify Phone Validation', 'VARIABLE',
+      NULL, 0, 'INR', 0, 0,
+      'Numverify does not return a charged boolean or wallet balance via API. Free tier limits apply per your apilayer.net or APILayer marketplace plan.',
+      0, ?, ?)
+  `).run("bill_numverify_op", ts, ts);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO provider_wallet_state (
+      id, provider_name, balance_paise, currency, balance_source, trial_status,
+      trial_note, last_sync_status, last_sync_message, updated_at
+    ) VALUES (?, 'numverify', NULL, 'INR', 'UNAVAILABLE', 'UNKNOWN',
+      'Numverify does not expose a wallet balance API. Check quota in numverify.com/dashboard or apilayer.com.',
+      'UNAVAILABLE', 'No official balance endpoint documented by Numverify.', ?)
+  `).run("wallet_numverify", ts);
 
   // Seed default Application Settings
   const insertSetting = db.prepare(`

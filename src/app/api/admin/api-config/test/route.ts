@@ -5,6 +5,8 @@ import { getDb, nowIso, writeAuditLog } from "@/lib/db";
 import { normalizeIndianMobile } from "@/lib/phone";
 import { executeOperatorLookup } from "@/lib/datayuge";
 import { executeWay2ApiLookup } from "@/lib/way2api";
+import { executeNumverifyLookup } from "@/lib/numverify";
+import { executeOfflineValidationLookup } from "@/lib/libphonenumber-adapter";
 import {
   getActiveProviderName,
   getProviderConfigByName,
@@ -14,7 +16,7 @@ import { PERMISSIONS } from "@/lib/rbac";
 
 const testSchema = z.object({
   testNumber: z.string().min(10, "Enter a valid 10-digit authorized test number"),
-  providerName: z.enum(["datayuge", "way2api"]).optional(),
+  providerName: z.enum(["datayuge", "way2api", "numverify", "libphonenumber"]).optional(),
 });
 
 export async function POST(req: Request) {
@@ -43,6 +45,83 @@ export async function POST(req: Request) {
 
   const db = getDb();
   const ts = nowIso();
+
+  if (targetProvider === "numverify") {
+    const result = await executeNumverifyLookup(norm.normalized, {
+      providerName: "numverify",
+      baseUrl: cfg.baseUrl || "https://apilayer.net/api",
+      apiPath: cfg.apiPath || "/validate",
+      apiKey: cfg.apiKey,
+      accountType: (cfg.baseUrl || "").toLowerCase().includes("api.apilayer.com")
+        ? "APILAYER_MARKETPLACE"
+        : "DIRECT",
+      countryCode: "IN",
+      timeoutMs: cfg.timeoutMs,
+      maxConcurrency: cfg.maxConcurrency,
+      rateLimitPerMinute: cfg.rateLimitPerMinute,
+      retryLimit: cfg.retryLimit,
+      demoMode: cfg.demoMode,
+      isEnabled: cfg.isEnabled,
+    });
+
+    const status = result.success
+      ? result.lookupMode === "DEMO"
+        ? "DEMO_MODE"
+        : "CONNECTED"
+      : "ERROR";
+    const message = result.success
+      ? result.lookupMode === "DEMO"
+        ? `Numverify Demo Mode check succeeded (${result.normalizedOperator} · ${result.numberType}). Uncheck Demo Mode with a valid NUMVERIFY_API_KEY for live lookup.`
+        : `Live Numverify connection verified (carrier: ${result.rawOperator || "Not Provided"}, line_type: ${result.numberType}) in ${result.durationMs}ms.`
+      : result.adminMessage || result.errorMessage || "Numverify connection test failed";
+
+    db.prepare(`
+      UPDATE provider_configurations
+      SET last_health_status = ?, last_health_message = ?, last_health_check_at = ?, updated_at = ?
+      WHERE provider_name = 'numverify'
+    `).run(status, message, ts, ts);
+
+    writeAuditLog({
+      userId: auth.user.id,
+      agencyId: auth.user.agencyId,
+      action: "API_CONNECTION_TEST",
+      resourceType: "PROVIDER_CONFIG",
+      resourceId: "numverify",
+      details: { status, mode: result.lookupMode, durationMs: result.durationMs, errorCode: result.errorCode },
+    });
+
+    return NextResponse.json({
+      ok: result.success,
+      providerName: "numverify",
+      status,
+      message,
+      mode: result.lookupMode,
+      durationMs: result.durationMs,
+      operator: result.normalizedOperator,
+      circle: result.telecomCircle,
+      numberType: result.numberType,
+      errorCode: result.errorCode,
+      numverifyFields: result.numverifyFields || null,
+    });
+  }
+
+  if (targetProvider === "libphonenumber") {
+    const result = executeOfflineValidationLookup(norm.normalized);
+    return NextResponse.json({
+      ok: result.success,
+      providerName: "libphonenumber",
+      status: result.success ? "CONNECTED" : "ERROR",
+      message: result.success
+        ? "Offline Indian mobile format validation succeeded (no external API called)."
+        : result.errorMessage,
+      mode: "LIVE",
+      durationMs: result.durationMs,
+      operator: result.normalizedOperator,
+      circle: result.telecomCircle,
+      numberType: result.numberType,
+      errorCode: result.errorCode,
+    });
+  }
 
   if (targetProvider === "way2api") {
     const result = await executeWay2ApiLookup(norm.normalized, {

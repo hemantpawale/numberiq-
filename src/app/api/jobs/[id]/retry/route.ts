@@ -284,10 +284,18 @@ export async function POST(
     } else {
       failedAgainCount += 1;
       lastErrorMessage = outcome.result.errorMessage || outcome.result.errorCode || null;
-      // Stop hammering provider immediately if account balance is exhausted
+      // Stop hammering provider immediately using structured error codes (never brittle regex on free text)
+      const code = outcome.result.errorCode || "";
       if (
-        lastErrorMessage &&
-        /insufficient\s*balance|recharge|low\s*balance|credit/i.test(lastErrorMessage)
+        code === "PROVIDER_INSUFFICIENT_BALANCE" ||
+        code === "TRIAL_CREDITS_EXHAUSTED" ||
+        code === "INVALID_API_KEY" ||
+        code === "MISSING_API_KEY" ||
+        code === "IP_RESTRICTION" ||
+        code === "API_PERMISSION_DENIED" ||
+        code === "API_SUBSCRIPTION_UNAVAILABLE" ||
+        code === "API_SERVICE_PAUSED" ||
+        code === "CUSTOMER_INSUFFICIENT_CREDITS"
       ) {
         abortedForBalance = true;
       }

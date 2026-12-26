@@ -128,6 +128,13 @@ export default function MobileMenuPage() {
       permission: PERMISSIONS.API_CONFIG_MANAGE,
     },
     {
+      label: "API Control Center",
+      href: "/admin/api-control",
+      icon: <ShieldCheck className="w-[18px] h-[18px]" />,
+      iconBg: "bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400",
+      permission: PERMISSIONS.API_CONFIG_MANAGE,
+    },
+    {
       label: "API Usage",
       href: "/admin/api-usage",
       icon: <Gauge className="w-[18px] h-[18px]" />,

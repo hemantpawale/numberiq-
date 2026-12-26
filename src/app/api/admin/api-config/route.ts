@@ -5,11 +5,12 @@ import { createNotification, getDb, nowIso, writeAuditLog } from "@/lib/db";
 import { encryptSecret } from "@/lib/crypto";
 import { validateDatayugeBaseUrl } from "@/lib/datayuge";
 import { validateWay2ApiBaseUrl } from "@/lib/way2api";
+import { validateNumverifyBaseUrl } from "@/lib/numverify";
 import { getActiveProviderName } from "@/lib/verification-service";
 import { PERMISSIONS } from "@/lib/rbac";
 
 const updateSchema = z.object({
-  providerName: z.enum(["datayuge", "way2api"]).default("datayuge"),
+  providerName: z.enum(["datayuge", "way2api", "numverify", "libphonenumber"]).default("datayuge"),
   apiVersion: z.enum(["V1", "V4"]).default("V4"),
   baseUrl: z.string().url("Enter a valid HTTPS URL"),
   apiPath: z.string().max(255).optional().nullable(),
@@ -50,9 +51,11 @@ export async function GET() {
     const envFallbackKey =
       pName === "way2api"
         ? (process.env.WAY2API_API_KEY || "").trim()
-        : pName === "datayuge"
-          ? (process.env.DATAYUGE_API_KEY || "").trim()
-          : "";
+        : pName === "numverify"
+          ? (process.env.NUMVERIFY_API_KEY || "").trim()
+          : pName === "datayuge"
+            ? (process.env.DATAYUGE_API_KEY || "").trim()
+            : "";
     const hasDbKey = Boolean(r.api_key_encrypted);
     const hasApiKey = hasDbKey || Boolean(envFallbackKey);
     const masked = r.api_key_last4
@@ -135,7 +138,11 @@ export async function PUT(req: Request) {
   const hostCheck =
     d.providerName === "way2api"
       ? validateWay2ApiBaseUrl(d.baseUrl)
-      : validateDatayugeBaseUrl(d.baseUrl);
+      : d.providerName === "numverify"
+        ? validateNumverifyBaseUrl(d.baseUrl)
+        : d.providerName === "libphonenumber"
+          ? { valid: true }
+          : validateDatayugeBaseUrl(d.baseUrl);
   if (!hostCheck.valid) {
     return NextResponse.json({ error: hostCheck.error }, { status: 400 });
   }
@@ -158,31 +165,53 @@ export async function PUT(req: Request) {
   const normalizedPath =
     d.providerName === "way2api"
       ? (d.apiPath?.trim() || "/api/v1/operator-circle/check")
-      : d.apiPath
-        ? d.apiPath.trim()
-        : null;
-  const normalizedMethod = d.providerName === "way2api" ? "POST" : d.httpMethod;
-  const normalizedVersion = d.providerName === "way2api" ? "V1" : d.apiVersion;
+      : d.providerName === "numverify"
+        ? (d.apiPath?.trim() || "/validate")
+        : d.providerName === "libphonenumber"
+          ? "/validate"
+          : d.apiPath
+            ? d.apiPath.trim()
+            : null;
+  const normalizedMethod =
+    d.providerName === "way2api"
+      ? "POST"
+      : d.providerName === "numverify" || d.providerName === "libphonenumber"
+        ? "GET"
+        : d.httpMethod;
+  const normalizedVersion =
+    d.providerName === "way2api" || d.providerName === "numverify" || d.providerName === "libphonenumber"
+      ? "V1"
+      : d.apiVersion;
 
   const hasRequiredCreds =
-    d.providerName === "way2api"
-      ? Boolean(encryptedKey)
-      : Boolean(encryptedKey && normalizedPath);
+    d.providerName === "libphonenumber"
+      ? true
+      : d.providerName === "way2api" || d.providerName === "numverify"
+        ? Boolean(encryptedKey)
+        : Boolean(encryptedKey && normalizedPath);
 
   const healthStatus = d.demoMode
     ? "DEMO_MODE"
     : d.isEnabled && hasRequiredCreds
       ? "CONFIGURED"
       : "NOT_CONFIGURED";
+  const label =
+    d.providerName === "way2api"
+      ? "Way2API"
+      : d.providerName === "numverify"
+        ? "Numverify"
+        : d.providerName === "libphonenumber"
+          ? "Google libphonenumber (Offline)"
+          : "Datayuge";
   const healthMessage = d.demoMode
-    ? `${d.providerName === "way2api" ? "Way2API" : "Datayuge"} running in Demo Mode. Live API requests are paused.`
+    ? `${label} running in Demo Mode. Live API requests are paused.`
     : d.isEnabled && hasRequiredCreds
-      ? `Live credentials saved for ${d.providerName === "way2api" ? "Way2API" : "Datayuge"}. Run Connection Test to verify access.`
-      : d.providerName === "way2api"
-        ? "Enter your Way2API Bearer API key and enable Live Mode."
-        : "Complete Datayuge API Key and Account-Specific Path to enable Live Mode.";
-
-  const otherProvider = d.providerName === "way2api" ? "datayuge" : "way2api";
+      ? `Live credentials saved for ${label}. Run Connection Test to verify access.`
+      : d.providerName === "numverify"
+        ? "Enter your Numverify access_key / APILayer apikey and enable Live Mode."
+        : d.providerName === "way2api"
+          ? "Enter your Way2API Bearer API key and enable Live Mode."
+          : "Complete Datayuge API Key and Account-Specific Path to enable Live Mode.";
 
   db.exec("BEGIN TRANSACTION;");
   try {
@@ -219,12 +248,12 @@ export async function PUT(req: Request) {
       d.providerName
     );
 
-    // Deactivate the other provider's active flag while preserving ALL its saved settings & credentials
+    // Deactivate all other operator providers' active flag while preserving ALL their saved settings & credentials
     db.prepare(`
       UPDATE provider_configurations
       SET is_enabled = 0, updated_at = ?
-      WHERE provider_name = ?
-    `).run(ts, otherProvider);
+      WHERE provider_name != ? AND provider_name IN ('datayuge', 'way2api', 'numverify', 'libphonenumber')
+    `).run(ts, d.providerName);
 
     // Persist single active provider selection permanently
     db.prepare(`

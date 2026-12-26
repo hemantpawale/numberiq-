@@ -1,4 +1,11 @@
 import { normalizeOperatorName } from "./phone";
+import { normalizeWay2ApiResult, type BillingStatus } from "./response-normalizer";
+import {
+  getProviderCircuitStatus,
+  parseRetryAfterMs,
+  recordProviderFailure,
+  recordProviderSuccess,
+} from "./resilience";
 
 export interface Way2ApiConfigRuntime {
   providerName: "way2api";
@@ -30,7 +37,13 @@ export interface Way2ApiExecutionResult {
   durationMs: number;
   rawResponse: Record<string, unknown> | null;
   errorCode: string | null;
+  providerMessageCode?: string | null;
   errorMessage: string | null;
+  userMessage?: string | null;
+  adminMessage?: string | null;
+  billingStatus?: BillingStatus;
+  requiresReconciliation?: boolean;
+  retryAfterMs?: number | null;
   isRetryable: boolean;
 }
 
@@ -231,6 +244,9 @@ export async function executeWay2ApiLookup(
   }
 
   const start = Date.now();
+  const cleanPath = (config.apiPath || "/api/v1/operator-circle/check").startsWith("/")
+    ? config.apiPath || "/api/v1/operator-circle/check"
+    : `/${config.apiPath}`;
 
   if (!config.apiKey || !config.apiKey.trim()) {
     return {
@@ -243,13 +259,19 @@ export async function executeWay2ApiLookup(
       telecomCircle: "Not Available",
       numberType: "Not Available",
       mnpStatus: "Not Available",
-      charged: null,
+      charged: false,
       orderId: null,
       httpStatus: null,
       durationMs: Date.now() - start,
       rawResponse: null,
       errorCode: "MISSING_API_KEY",
+      providerMessageCode: "MISSING_API_KEY",
       errorMessage: "Way2API Bearer API key is not configured. Please update API Configuration.",
+      userMessage: "The verification service is temporarily unavailable. Please try again later.",
+      adminMessage: "Way2API API key is missing (code: MISSING_API_KEY).",
+      billingStatus: "UNCHARGED",
+      requiresReconciliation: false,
+      retryAfterMs: null,
       isRetryable: false,
     };
   }
@@ -266,21 +288,54 @@ export async function executeWay2ApiLookup(
       telecomCircle: "Not Available",
       numberType: "Not Available",
       mnpStatus: "Not Available",
-      charged: null,
+      charged: false,
       orderId: null,
       httpStatus: null,
       durationMs: Date.now() - start,
       rawResponse: null,
       errorCode: "INVALID_ENDPOINT_HOST",
+      providerMessageCode: "INVALID_ENDPOINT_HOST",
       errorMessage: hostCheck.error || "Invalid Way2API base URL",
+      userMessage: "The verification service is temporarily unavailable. Please try again later.",
+      adminMessage: hostCheck.error || "Invalid Way2API base URL (SSRF check failed).",
+      billingStatus: "UNCHARGED",
+      requiresReconciliation: false,
+      retryAfterMs: null,
+      isRetryable: false,
+    };
+  }
+
+  // Check per-provider circuit breaker (prevents hammering during prolonged Way2API outage)
+  const circuit = getProviderCircuitStatus("way2api");
+  if (circuit.isOpen) {
+    return {
+      success: false,
+      lookupMode: "LIVE",
+      providerName: "way2api",
+      apiVersion: "V1",
+      rawOperator: null,
+      normalizedOperator: "Unknown",
+      telecomCircle: "Not Available",
+      numberType: "Not Available",
+      mnpStatus: "Not Available",
+      charged: false,
+      orderId: null,
+      httpStatus: 503,
+      durationMs: Date.now() - start,
+      rawResponse: null,
+      errorCode: "PROVIDER_UNAVAILABLE",
+      providerMessageCode: "CIRCUIT_OPEN",
+      errorMessage: `Way2API circuit breaker is open after ${circuit.consecutiveFailures} consecutive outages. Retrying in ${Math.ceil(circuit.retryAfterMs / 1000)}s.`,
+      userMessage: "The verification service is temporarily experiencing technical difficulties.",
+      adminMessage: `Way2API circuit breaker open (${circuit.consecutiveFailures} failures, last: ${circuit.lastErrorCode || "unknown"}). Retry after ${Math.ceil(circuit.retryAfterMs / 1000)}s.`,
+      billingStatus: "UNCHARGED",
+      requiresReconciliation: false,
+      retryAfterMs: circuit.retryAfterMs,
       isRetryable: false,
     };
   }
 
   const cleanBase = config.baseUrl.replace(/\/+$/, "");
-  const cleanPath = (config.apiPath || "/api/v1/operator-circle/check").startsWith("/")
-    ? config.apiPath || "/api/v1/operator-circle/check"
-    : `/${config.apiPath}`;
   const url = `${cleanBase}${cleanPath}`;
 
   const controller = new AbortController();
@@ -304,122 +359,98 @@ export async function executeWay2ApiLookup(
     });
 
     const durationMs = Date.now() - start;
-    const text = await response.text();
-    let json: unknown = null;
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+    const rawText = await response.text();
 
-    try {
-      json = JSON.parse(text);
-    } catch {
+    const normalized = normalizeWay2ApiResult({
+      requestId: `w2a_${Date.now().toString(36)}`,
+      apiEndpoint: cleanPath,
+      httpStatus: response.status,
+      rawText,
+      responseTimeMs: durationMs,
+      lookupMode: "LIVE",
+    });
+
+    if (normalized.success) {
+      recordProviderSuccess("way2api");
       return {
-        success: false,
+        success: true,
         lookupMode: "LIVE",
         providerName: "way2api",
         apiVersion: "V1",
-        rawOperator: null,
-        normalizedOperator: "Unknown",
-        telecomCircle: "Not Available",
-        numberType: "Not Available",
-        mnpStatus: "Not Available",
-        charged: null,
-        orderId: null,
-        httpStatus: response.status,
-        durationMs,
-        rawResponse: null,
-        errorCode: "NON_JSON_RESPONSE",
-        errorMessage: `Way2API returned non-JSON response (HTTP ${response.status})`,
-        isRetryable: response.status >= 500,
-      };
-    }
-
-    if (response.status === 401 || response.status === 403) {
-      return {
-        success: false,
-        lookupMode: "LIVE",
-        providerName: "way2api",
-        apiVersion: "V1",
-        rawOperator: null,
-        normalizedOperator: "Unknown",
-        telecomCircle: "Not Available",
-        numberType: "Not Available",
-        mnpStatus: "Not Available",
-        charged: false,
-        orderId: null,
-        httpStatus: response.status,
-        durationMs,
-        rawResponse: json as Record<string, unknown>,
-        errorCode: "UNAUTHORIZED",
-        errorMessage: "Invalid or unauthorized Way2API Bearer token.",
+        rawOperator: normalized.rawOperator,
+        normalizedOperator: normalized.normalizedOperator,
+        telecomCircle: normalized.telecomCircle,
+        numberType: normalized.numberType,
+        mnpStatus: normalized.mnpStatus,
+        charged: normalized.providerCharged,
+        orderId: normalized.providerOrderId,
+        httpStatus: normalized.httpStatus,
+        durationMs: normalized.responseTimeMs,
+        rawResponse: normalized.sanitizedPayload,
+        errorCode: null,
+        providerMessageCode: normalized.providerMessageCode,
+        errorMessage: null,
+        userMessage: null,
+        adminMessage: null,
+        billingStatus: normalized.billingStatus,
+        requiresReconciliation: normalized.requiresReconciliation,
+        retryAfterMs: null,
         isRetryable: false,
       };
     }
 
-    if (response.status === 429) {
-      return {
-        success: false,
-        lookupMode: "LIVE",
-        providerName: "way2api",
-        apiVersion: "V1",
-        rawOperator: null,
-        normalizedOperator: "Unknown",
-        telecomCircle: "Not Available",
-        numberType: "Not Available",
-        mnpStatus: "Not Available",
-        charged: false,
-        orderId: null,
-        httpStatus: 429,
-        durationMs,
-        rawResponse: json as Record<string, unknown>,
-        errorCode: "RATE_LIMIT_EXCEEDED",
-        errorMessage: "Way2API rate limit exceeded (60 req/min). Please wait before retrying.",
-        isRetryable: true,
-      };
-    }
-
-    const parsed = parseWay2ApiResponse(json);
-    if (!parsed.ok) {
-      return {
-        success: false,
-        lookupMode: "LIVE",
-        providerName: "way2api",
-        apiVersion: "V1",
-        rawOperator: null,
-        normalizedOperator: "Unknown",
-        telecomCircle: "Not Available",
-        numberType: "Not Available",
-        mnpStatus: "Not Available",
-        charged: parsed.charged,
-        orderId: parsed.orderId,
-        httpStatus: response.status,
-        durationMs,
-        rawResponse: json as Record<string, unknown>,
-        errorCode: parsed.errorCode,
-        errorMessage: parsed.errorMessage,
-        isRetryable: false,
-      };
+    if (normalized.classification?.tripsCircuitBreaker) {
+      recordProviderFailure("way2api", normalized.internalErrorCode);
     }
 
     return {
-      success: true,
+      success: false,
       lookupMode: "LIVE",
       providerName: "way2api",
       apiVersion: "V1",
-      rawOperator: parsed.rawOperator,
-      normalizedOperator: normalizeOperatorName(parsed.rawOperator),
-      telecomCircle: parsed.telecomCircle,
-      numberType: parsed.numberType,
+      rawOperator: null,
+      normalizedOperator: "Unknown",
+      telecomCircle: "Not Available",
+      numberType: "Not Available",
       mnpStatus: "Not Available",
-      charged: parsed.charged,
-      orderId: parsed.orderId,
-      httpStatus: response.status,
-      durationMs,
-      rawResponse: json as Record<string, unknown>,
-      errorCode: null,
-      errorMessage: null,
-      isRetryable: false,
+      charged: normalized.providerCharged,
+      orderId: normalized.providerOrderId,
+      httpStatus: normalized.httpStatus,
+      durationMs: normalized.responseTimeMs,
+      rawResponse: normalized.sanitizedPayload,
+      errorCode: normalized.internalErrorCode || "UNKNOWN_PROVIDER_ERROR",
+      providerMessageCode: normalized.providerMessageCode,
+      errorMessage: normalized.adminMessage || normalized.userMessage || "Way2API lookup failed",
+      userMessage: normalized.userMessage,
+      adminMessage: normalized.adminMessage,
+      billingStatus: normalized.billingStatus,
+      requiresReconciliation: normalized.requiresReconciliation,
+      retryAfterMs,
+      isRetryable: normalized.retryEligible,
     };
   } catch (err) {
     const durationMs = Date.now() - start;
     const isAbort = err instanceof Error && err.name === "AbortError";
+
+    const normalized = normalizeWay2ApiResult({
+      requestId: `w2a_${Date.now().toString(36)}`,
+      apiEndpoint: cleanPath,
+      httpStatus: null,
+      rawText: null,
+      responseTimeMs: durationMs,
+      lookupMode: "LIVE",
+      isTimeout: isAbort,
+      isNetworkError: !isAbort,
+      networkErrorMessage: isAbort
+        ? `Timed out after ${config.timeoutMs}ms`
+        : err instanceof Error
+          ? err.message
+          : "Network error contacting Way2API",
+    });
+
+    recordProviderFailure("way2api", normalized.internalErrorCode);
+
     return {
       success: false,
       lookupMode: "LIVE",
@@ -435,12 +466,14 @@ export async function executeWay2ApiLookup(
       httpStatus: null,
       durationMs,
       rawResponse: null,
-      errorCode: isAbort ? "REQUEST_TIMEOUT" : "NETWORK_ERROR",
-      errorMessage: isAbort
-        ? `Way2API request timed out after ${config.timeoutMs}ms`
-        : err instanceof Error
-          ? `Network error contacting Way2API: ${err.message}`
-          : "Network error contacting Way2API",
+      errorCode: normalized.internalErrorCode,
+      providerMessageCode: null,
+      errorMessage: normalized.adminMessage || normalized.userMessage,
+      userMessage: normalized.userMessage,
+      adminMessage: normalized.adminMessage,
+      billingStatus: normalized.billingStatus,
+      requiresReconciliation: normalized.requiresReconciliation,
+      retryAfterMs: null,
       isRetryable: false,
     };
   } finally {

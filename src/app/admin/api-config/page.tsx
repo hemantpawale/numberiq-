@@ -8,7 +8,7 @@ import { Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui/
 import { formatDateTime, getStatusBadgeClass } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 
-type ProviderId = "datayuge" | "way2api";
+type ProviderId = "datayuge" | "way2api" | "numverify" | "libphonenumber";
 
 interface ProviderConfigDTO {
   id: string;
@@ -120,6 +120,45 @@ export default function ApiConfigPage() {
         isEnabled: Boolean(selectedConfig?.isEnabled),
         demoMode: selectedConfig ? Boolean(selectedConfig.demoMode) : true,
       });
+    } else if (selectedProvider === "numverify") {
+      setForm({
+        apiVersion: "V1",
+        baseUrl:
+          selectedConfig?.baseUrl?.includes("apilayer")
+            ? selectedConfig.baseUrl
+            : "https://apilayer.net/api",
+        apiPath: selectedConfig?.apiPath || "/validate",
+        apiKey: "",
+        httpMethod: "GET",
+        timeoutMs: Number(selectedConfig?.timeoutMs || 30000),
+        maxConcurrency: Number(selectedConfig?.maxConcurrency || 3),
+        rateLimitPerMinute: Number(selectedConfig?.rateLimitPerMinute || 60),
+        maxDailyRequests: Number(selectedConfig?.maxDailyRequests || 1000),
+        maxMonthlyRequests: Number(selectedConfig?.maxMonthlyRequests || 10000),
+        retryLimit: Number(selectedConfig?.retryLimit ?? 2),
+        cacheDurationHours: Number(selectedConfig?.cacheDurationHours ?? 168),
+        estimatedCostPerReq: Number(selectedConfig?.estimatedCostPerReq ?? 0),
+        isEnabled: Boolean(selectedConfig?.isEnabled),
+        demoMode: selectedConfig ? Boolean(selectedConfig.demoMode) : true,
+      });
+    } else if (selectedProvider === "libphonenumber") {
+      setForm({
+        apiVersion: "V1",
+        baseUrl: "https://offline.local",
+        apiPath: "/validate",
+        apiKey: "",
+        httpMethod: "GET",
+        timeoutMs: 5000,
+        maxConcurrency: 10,
+        rateLimitPerMinute: 5000,
+        maxDailyRequests: 100000,
+        maxMonthlyRequests: 3000000,
+        retryLimit: 0,
+        cacheDurationHours: 168,
+        estimatedCostPerReq: 0,
+        isEnabled: true,
+        demoMode: false,
+      });
     } else {
       setForm({
         apiVersion: selectedConfig?.apiVersion || "V4",
@@ -154,8 +193,16 @@ export default function ApiConfigPage() {
         body: JSON.stringify({
           ...form,
           providerName: selectedProvider,
-          httpMethod: selectedProvider === "way2api" ? "POST" : form.httpMethod,
-          apiVersion: selectedProvider === "way2api" ? "V1" : form.apiVersion,
+          httpMethod:
+            selectedProvider === "way2api"
+              ? "POST"
+              : selectedProvider === "numverify" || selectedProvider === "libphonenumber"
+                ? "GET"
+                : form.httpMethod,
+          apiVersion:
+            selectedProvider === "way2api" || selectedProvider === "numverify" || selectedProvider === "libphonenumber"
+              ? "V1"
+              : form.apiVersion,
           apiKey: form.apiKey.trim() || undefined,
           apiPath: form.apiPath.trim() || null,
         }),
@@ -169,7 +216,7 @@ export default function ApiConfigPage() {
       setIsEditing(false);
       toast({
         type: "success",
-        title: `${selectedProvider === "way2api" ? "Way2API" : "Datayuge"} saved as active provider`,
+        title: `${selectedProvider === "way2api" ? "Way2API" : selectedProvider === "numverify" ? "Numverify" : selectedProvider === "libphonenumber" ? "Google libphonenumber" : "Datayuge"} saved as active provider`,
         message: d.healthMessage,
       });
       void refetch();
@@ -281,7 +328,13 @@ export default function ApiConfigPage() {
                 <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
                   <p className="text-[var(--text-secondary)]">Active Provider</p>
                   <p className="text-sm font-semibold text-[var(--text-primary)] mt-1">
-                    {activeProviderFromDb === "way2api" ? "Way2API (Operator & Circle)" : `Datayuge (${selectedConfig?.apiVersion || "V4"})`}
+                    {activeProviderFromDb === "way2api"
+                      ? "Way2API (Operator & Circle)"
+                      : activeProviderFromDb === "numverify"
+                        ? "Numverify (Phone Validation)"
+                        : activeProviderFromDb === "libphonenumber"
+                          ? "Google libphonenumber (Offline)"
+                          : `Datayuge (${selectedConfig?.apiVersion || "V4"})`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-[var(--border-subtle)] p-3.5">
@@ -365,6 +418,8 @@ export default function ApiConfigPage() {
               >
                 <option value="datayuge">Datayuge (Operator Detection V4 / V1)</option>
                 <option value="way2api">Way2API (Operator & Circle — POST / Bearer)</option>
+                <option value="numverify">Numverify (Phone Validation — GET / access_key or APILayer)</option>
+                <option value="libphonenumber">Google libphonenumber (Offline Format Validation)</option>
               </Select>
               <p className="text-[11px] text-[var(--text-secondary)] mt-1.5">
                 Both configurations are saved independently. Clicking <strong>Save Configuration</strong> activates only the selected provider without failover or duplicate API calls.

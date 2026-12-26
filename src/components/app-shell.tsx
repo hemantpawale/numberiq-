@@ -71,6 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     "/notifications": "Notifications",
     "/menu": "Menu",
     "/admin/api-config": "API Configuration",
+    "/admin/api-control": "API Control Center",
     "/admin/api-usage": "API Usage",
     "/admin/users": "Users & Roles",
     "/admin/agencies": "Agencies",
@@ -115,6 +116,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const adminNav: NavItem[] = [
     { label: "API Configuration", href: "/admin/api-config", icon: <KeyRound className="w-4 h-4" />, permission: PERMISSIONS.API_CONFIG_MANAGE },
+    { label: "API Control Center", href: "/admin/api-control", icon: <ShieldCheck className="w-4 h-4" />, permission: PERMISSIONS.API_CONFIG_MANAGE },
     { label: "API Usage", href: "/admin/api-usage", icon: <Gauge className="w-4 h-4" />, permission: PERMISSIONS.API_USAGE_VIEW },
     { label: "Users & Roles", href: "/admin/users", icon: <Users className="w-4 h-4" />, permission: PERMISSIONS.USERS_MANAGE },
     { label: "Agencies", href: "/admin/agencies", icon: <Building2 className="w-4 h-4" />, permission: PERMISSIONS.AGENCIES_MANAGE },
