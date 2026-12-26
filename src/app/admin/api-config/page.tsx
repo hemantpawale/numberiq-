@@ -111,10 +111,10 @@ export default function ApiConfigPage() {
         httpMethod: "POST",
         timeoutMs: Number(selectedConfig?.timeoutMs || 30000),
         maxConcurrency: Number(selectedConfig?.maxConcurrency || 3),
-        rateLimitPerMinute: Number(selectedConfig?.rateLimitPerMinute || 60),
+        rateLimitPerMinute: Number(selectedConfig?.rateLimitPerMinute || 5000),
         maxDailyRequests: Number(selectedConfig?.maxDailyRequests || 10000),
         maxMonthlyRequests: Number(selectedConfig?.maxMonthlyRequests || 300000),
-        retryLimit: Number(selectedConfig?.retryLimit ?? 2),
+        retryLimit: Number(selectedConfig?.retryLimit ?? 10),
         cacheDurationHours: Number(selectedConfig?.cacheDurationHours ?? 168),
         estimatedCostPerReq: Number(selectedConfig?.estimatedCostPerReq ?? 0),
         isEnabled: Boolean(selectedConfig?.isEnabled),
@@ -335,11 +335,11 @@ export default function ApiConfigPage() {
                 </div>
                 <div>
                   <p className="text-[var(--text-secondary)]">Requests / Min</p>
-                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.rateLimitPerMinute ?? (isWay2Api ? 60 : 120)}</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.rateLimitPerMinute ?? (isWay2Api ? 5000 : 120)}</p>
                 </div>
                 <div>
                   <p className="text-[var(--text-secondary)]">Retry Limit</p>
-                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.retryLimit ?? (isWay2Api ? 2 : 3)}</p>
+                  <p className="font-semibold text-[var(--text-primary)] mt-0.5">{selectedConfig?.retryLimit ?? (isWay2Api ? 10 : 3)}</p>
                 </div>
                 <div>
                   <p className="text-[var(--text-secondary)]">Cache Hours</p>

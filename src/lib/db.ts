@@ -573,7 +573,7 @@ function seedDefaults(db: DatabaseSync) {
       retry_limit, cache_duration_hours, estimated_cost_per_req, currency,
       is_enabled, demo_mode, last_health_status, last_health_message, created_at, updated_at
     ) VALUES (?, 'way2api', 'OPERATOR_LOOKUP', 'V1', ?, ?, ?, ?, 'POST',
-      30000, 3, 60, 10000, 300000, 2, 168, 0, 'INR',
+      30000, 3, 5000, 10000, 300000, 10, 168, 0, 'INR',
       ?, ?, ?, ?, ?, ?)
   `).run(
     "cfg_way2api",
