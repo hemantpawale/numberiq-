@@ -88,7 +88,7 @@ export function getStatusBadgeClass(status: string | null | undefined): string {
   if (["PENDING", "QUEUED", "PROCESSING", "PAUSED", "DUPLICATE", "WARNING", "DRAFT", "DEMO"].includes(s)) {
     return "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800";
   }
-  if (["CACHED"].includes(s)) {
+  if (["CACHED", "RETRYING"].includes(s)) {
     return "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800";
   }
   return "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700";

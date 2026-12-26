@@ -18,6 +18,7 @@ import {
   Eye,
   Copy,
   Check,
+  RefreshCw,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui/primitives";
@@ -141,6 +142,10 @@ export default function BulkVerificationPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [inspectItem, setInspectItem] = useState<JobItemRow | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Bulk Retry All Failed State (strictly FAILED records only)
+  const [retryConfirmOpen, setRetryConfirmOpen] = useState(false);
+  const [bulkRetrying, setBulkRetrying] = useState(false);
 
   const fetchJobResults = useCallback(
     async (jobId: string, page: number, status: string) => {
@@ -323,6 +328,53 @@ export default function BulkVerificationPage() {
     setLiveProgress((p) => (p ? { ...p, status: action === "PAUSE" ? "PAUSED" : action === "CANCEL" ? "CANCELLED" : "PROCESSING" } : p));
   };
 
+  const handleRetryAllFailed = async () => {
+    if (!liveProgress || bulkRetrying) return;
+    const countToRetry = liveProgress.failedRecords;
+    if (countToRetry === 0) {
+      toast({ type: "info", title: "No failed records available to retry." });
+      setRetryConfirmOpen(false);
+      return;
+    }
+
+    setRetryConfirmOpen(false);
+    setBulkRetrying(true);
+    toast({
+      type: "info",
+      title: "Retry process started.",
+      message: `Retrying ${countToRetry} failed record(s). Successfully verified records remain untouched.`,
+    });
+
+    try {
+      const res = await fetch(`/api/jobs/${liveProgress.jobId}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "all" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({
+          type: "error",
+          title: data.error || "No failed records available to retry.",
+        });
+        return;
+      }
+
+      if (data.progress) {
+        setLiveProgress(data.progress as LiveProgress);
+      }
+      await fetchJobResults(liveProgress.jobId, resultsPage, statusFilter);
+      toast({
+        type: data.failedAgainCount === 0 ? "success" : "info",
+        title: `Bulk retry completed successfully. ${data.succeededCount} records verified, ${data.failedAgainCount} records still failed.`,
+      });
+    } catch {
+      toast({ type: "error", title: "Retry request failed. Please try again." });
+    } finally {
+      setBulkRetrying(false);
+    }
+  };
+
   return (
     <AppShell>
       <PageHeader
@@ -442,6 +494,18 @@ export default function BulkVerificationPage() {
                 duplicate: liveProgress.duplicateRecords,
               }}
             />
+            {liveProgress.failedRecords > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={bulkRetrying}
+                disabled={bulkRetrying}
+                onClick={() => setRetryConfirmOpen(true)}
+              >
+                <RefreshCw className="w-4 h-4" />
+                Retry All Failed ({formatNumber(liveProgress.failedRecords)})
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -459,6 +523,14 @@ export default function BulkVerificationPage() {
               <RotateCcw className="w-4 h-4" />
               Start New Batch
             </Button>
+            {liveProgress.processedRecords > 0 && (
+              <span className="ml-auto text-xs font-medium text-[var(--text-secondary)]">
+                Success Rate:{" "}
+                <strong className="text-emerald-600">
+                  {Math.round((liveProgress.successRecords / Math.max(1, liveProgress.processedRecords)) * 100)}%
+                </strong>
+              </span>
+            )}
           </div>
 
           {/* Full Inline Verification Results Table */}
@@ -658,6 +730,32 @@ export default function BulkVerificationPage() {
               )}
             </div>
           </div>
+
+          <Modal
+            open={retryConfirmOpen}
+            onClose={() => setRetryConfirmOpen(false)}
+            title="Retry Failed Verifications?"
+            description={`You are about to retry ${liveProgress.failedRecords} failed records. Successfully verified records will not be affected.`}
+          >
+            <div className="space-y-4 text-xs text-[var(--text-secondary)]">
+              <p>
+                All failed records in this batch will be retried through your active provider and updated in-place (no duplicate rows created).
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" size="sm" onClick={() => setRetryConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleRetryAllFailed()}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry Failed Records
+                </Button>
+              </div>
+            </div>
+          </Modal>
 
           <Modal
             open={Boolean(inspectItem)}

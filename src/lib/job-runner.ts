@@ -106,7 +106,7 @@ export function recalcJobCounters(jobId: string) {
   const counts = db
     .prepare(`
       SELECT
-        SUM(CASE WHEN status = 'PENDING' AND format_valid = 1 AND is_duplicate = 0 THEN 1 ELSE 0 END) as pending_cnt,
+        SUM(CASE WHEN status IN ('PENDING', 'RETRYING') AND format_valid = 1 AND is_duplicate = 0 THEN 1 ELSE 0 END) as pending_cnt,
         SUM(CASE WHEN status IN ('SUCCESS', 'CACHED') THEN 1 ELSE 0 END) as success_cnt,
         SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) as failed_cnt,
         SUM(CASE WHEN status = 'CACHED' OR is_cached = 1 THEN 1 ELSE 0 END) as cached_cnt,

@@ -591,11 +591,15 @@ function seedDefaults(db: DatabaseSync) {
     ts
   );
 
-  // Safe non-destructive schema migration for Way2API extra columns
+  // Safe non-destructive schema migration for Way2API & Bulk Retry columns
   const alterStatements = [
     "ALTER TABLE verification_results ADD COLUMN number_type TEXT NOT NULL DEFAULT 'Not Available'",
     "ALTER TABLE verification_results ADD COLUMN provider_order_id TEXT",
     "ALTER TABLE verification_job_items ADD COLUMN number_type TEXT NOT NULL DEFAULT 'Not Available'",
+    "ALTER TABLE verification_job_items ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE verification_job_items ADD COLUMN last_retry_at TEXT",
+    "ALTER TABLE verification_job_items ADD COLUMN last_error_message TEXT",
+    "ALTER TABLE verification_job_items ADD COLUMN retry_status TEXT",
   ];
   for (const stmt of alterStatements) {
     try {
