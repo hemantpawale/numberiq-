@@ -259,8 +259,9 @@ async function processJobLoop(jobId: string) {
     recalcJobCounters(jobId);
     emitJobProgress(jobId);
 
-    // Yield briefly between batches to keep event loop responsive
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    // Space batches to stay safely under Way2API's 60 req/min limit (1 req/sec per call)
+    const batchDelayMs = Math.max(120, Math.ceil((batch.length * 1050)));
+    await new Promise((resolve) => setTimeout(resolve, batchDelayMs));
   }
 
   recalcJobCounters(jobId);

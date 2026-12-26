@@ -367,6 +367,7 @@ export default function BulkVerificationPage() {
       toast({
         type: data.failedAgainCount === 0 ? "success" : "info",
         title: `Bulk retry completed successfully. ${data.succeededCount} records verified, ${data.failedAgainCount} records still failed.`,
+        message: data.lastErrorMessage ? `Reason: ${data.lastErrorMessage}` : undefined,
       });
     } catch {
       toast({ type: "error", title: "Retry request failed. Please try again." });

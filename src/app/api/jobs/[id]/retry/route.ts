@@ -242,28 +242,63 @@ export async function POST(
     );
   }
 
-  // Process sequentially/controlled concurrency respecting job rate limits
-  const concurrency = Math.min(Math.max(Number(job.concurrency || 2), 1), 3);
+  // Process sequentially with provider-aware pacing to respect Way2API's 60 req/min limit
   let succeededCount = 0;
   let failedAgainCount = 0;
+  let lastErrorMessage: string | null = null;
+  let abortedForBalance = false;
 
-  for (let i = 0; i < lockedItems.length; i += concurrency) {
-    const chunk = lockedItems.slice(i, i + concurrency);
-    const outcomes = await Promise.all(
-      chunk.map((item) =>
-        executeSingleItemRetry({
-          jobId,
-          item,
-          userId: auth.user.id,
-          agencyId: auth.user.agencyId,
-        })
-      )
-    );
-    for (const o of outcomes) {
-      if (o.succeeded) succeededCount += 1;
-      else failedAgainCount += 1;
+  for (let i = 0; i < lockedItems.length; i += 1) {
+    const item = lockedItems[i];
+    if (abortedForBalance) {
+      // Restore locked row cleanly back to FAILED without making doomed API calls
+      db.prepare(`
+        UPDATE verification_job_items
+        SET status = 'FAILED', retry_status = 'FAILED', updated_at = ?
+        WHERE id = ? AND job_id = ?
+      `).run(nowIso(), String(item.id), jobId);
+      failedAgainCount += 1;
+      continue;
     }
+
+    let outcome = await executeSingleItemRetry({
+      jobId,
+      item,
+      userId: auth.user.id,
+      agencyId: auth.user.agencyId,
+    });
+
+    // If hit HTTP 429 rate limit, wait briefly and retry once
+    if (!outcome.succeeded && outcome.result.errorCode === "RATE_LIMIT_EXCEEDED") {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      outcome = await executeSingleItemRetry({
+        jobId,
+        item,
+        userId: auth.user.id,
+        agencyId: auth.user.agencyId,
+      });
+    }
+
+    if (outcome.succeeded) {
+      succeededCount += 1;
+    } else {
+      failedAgainCount += 1;
+      lastErrorMessage = outcome.result.errorMessage || outcome.result.errorCode || null;
+      // Stop hammering provider immediately if account balance is exhausted
+      if (
+        lastErrorMessage &&
+        /insufficient\s*balance|recharge|low\s*balance|credit/i.test(lastErrorMessage)
+      ) {
+        abortedForBalance = true;
+      }
+    }
+
     recalcJobCounters(jobId);
+
+    // Space requests safely (~1.05s apart) for Way2API 60 req/min limit
+    if (i < lockedItems.length - 1 && !abortedForBalance && outcome.result.providerName === "way2api") {
+      await new Promise((resolve) => setTimeout(resolve, 1050));
+    }
   }
 
   createNotification({
@@ -272,7 +307,7 @@ export async function POST(
     type: failedAgainCount === 0 ? "SUCCESS" : "WARNING",
     category: "BULK_RETRY",
     title: "Bulk Retry Completed",
-    message: `Retried ${lockedItems.length} failed record(s) in ${String(job.job_code)}: ${succeededCount} successful, ${failedAgainCount} failed again.`,
+    message: `Retried ${lockedItems.length} failed record(s) in ${String(job.job_code)}: ${succeededCount} successful, ${failedAgainCount} failed again.${lastErrorMessage ? ` Last error: ${lastErrorMessage}` : ""}`,
     linkUrl: "/jobs",
   });
 
@@ -286,6 +321,8 @@ export async function POST(
       totalRetried: lockedItems.length,
       succeededCount,
       failedAgainCount,
+      lastErrorMessage,
+      abortedForBalance,
     },
   });
 
@@ -294,6 +331,8 @@ export async function POST(
     totalRetried: lockedItems.length,
     succeededCount,
     failedAgainCount,
+    lastErrorMessage,
+    abortedForBalance,
     progress: getJobProgress(jobId),
   });
 }
