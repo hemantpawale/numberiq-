@@ -19,6 +19,7 @@ import { useToast } from "@/components/providers";
 export default function JobsPage() {
   const { toast } = useToast();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["verification-jobs"],
@@ -30,7 +31,7 @@ export default function JobsPage() {
     refetchInterval: 5000,
   });
 
-  const { data: detailData } = useQuery({
+  const { data: detailData, refetch: refetchDetail } = useQuery({
     queryKey: ["job-detail", selectedJobId],
     queryFn: async () => {
       const res = await fetch(`/api/jobs/${selectedJobId}?pageSize=50`, { cache: "no-store" });
@@ -39,6 +40,40 @@ export default function JobsPage() {
     },
     enabled: Boolean(selectedJobId),
   });
+
+  const handleRetryAllFailed = async (jobId: string, failedCount: number) => {
+    if (retryingJobId || failedCount <= 0) return;
+    setRetryingJobId(jobId);
+    toast({
+      type: "info",
+      title: "Retry process started.",
+      message: `Retrying ${failedCount} failed record(s). Successful records remain untouched.`,
+    });
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "all" }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ type: "error", title: d.error || "No failed records available to retry." });
+        return;
+      }
+      toast({
+        type: d.failedAgainCount === 0 ? "success" : "info",
+        title: `Bulk retry completed successfully. ${d.succeededCount} records verified, ${d.failedAgainCount} records still failed.`,
+      });
+      void refetch();
+      if (selectedJobId === jobId) {
+        void refetchDetail();
+      }
+    } catch {
+      toast({ type: "error", title: "Retry request failed. Please try again." });
+    } finally {
+      setRetryingJobId(null);
+    }
+  };
 
   const handleAction = async (id: string, action: "PAUSE" | "RESUME" | "CANCEL" | "RETRY_FAILED") => {
     const res = await fetch(`/api/jobs/${id}`, {
@@ -136,8 +171,15 @@ export default function JobsPage() {
                         </Button>
                       )}
                       {Number(j.failed_records || 0) > 0 && (
-                        <Button variant="outline" size="sm" onClick={() => void handleAction(id, "RETRY_FAILED")}>
-                          <RotateCcw className="w-3.5 h-3.5 text-blue-600" />
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={retryingJobId === id}
+                          disabled={Boolean(retryingJobId)}
+                          onClick={() => void handleRetryAllFailed(id, Number(j.failed_records || 0))}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Retry ({Number(j.failed_records || 0)})
                         </Button>
                       )}
                     </div>
@@ -214,8 +256,16 @@ export default function JobsPage() {
                             </Button>
                           )}
                           {Number(j.failed_records || 0) > 0 && (
-                            <Button variant="ghost" size="sm" onClick={() => void handleAction(id, "RETRY_FAILED")} title="Retry failed">
-                              <RotateCcw className="w-3.5 h-3.5 text-blue-600" />
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              loading={retryingJobId === id}
+                              disabled={Boolean(retryingJobId)}
+                              onClick={() => void handleRetryAllFailed(id, Number(j.failed_records || 0))}
+                              title="Retry all failed records"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Retry ({Number(j.failed_records || 0)})
                             </Button>
                           )}
                           {["PROCESSING", "PAUSED", "QUEUED"].includes(String(j.status)) && (
@@ -244,20 +294,39 @@ export default function JobsPage() {
         <div className="space-y-4">
           {detailData?.job && selectedJobId && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-              <p className="text-xs text-[var(--text-secondary)]">
-                Export strictly 4 columns: <strong className="text-[var(--text-primary)]">Sr. No., Company Name, Mobile No., Operator</strong>
+              <div className="flex flex-wrap items-center gap-2">
+                {Number(detailData.job.failed_records || 0) > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={retryingJobId === selectedJobId}
+                    disabled={Boolean(retryingJobId)}
+                    onClick={() =>
+                      void handleRetryAllFailed(
+                        selectedJobId,
+                        Number(detailData.job.failed_records || 0)
+                      )
+                    }
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Retry All Failed ({Number(detailData.job.failed_records || 0)})
+                  </Button>
+                )}
+                <StatusDownloadMenu
+                  jobId={selectedJobId}
+                  counts={{
+                    total: Number(detailData.job.total_records || 0),
+                    success: Number(detailData.job.success_records || 0),
+                    failed: Number(detailData.job.failed_records || 0),
+                    pending: Number(detailData.job.pending_records || 0),
+                    invalid: Number(detailData.job.invalid_records || 0),
+                    duplicate: Number(detailData.job.duplicate_records || 0),
+                  }}
+                />
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Export: <strong>Sr. No., Company Name, Mobile No., Operator</strong>
               </p>
-              <StatusDownloadMenu
-                jobId={selectedJobId}
-                counts={{
-                  total: Number(detailData.job.total_records || 0),
-                  success: Number(detailData.job.success_records || 0),
-                  failed: Number(detailData.job.failed_records || 0),
-                  pending: Number(detailData.job.pending_records || 0),
-                  invalid: Number(detailData.job.invalid_records || 0),
-                  duplicate: Number(detailData.job.duplicate_records || 0),
-                }}
-              />
             </div>
           )}
 
