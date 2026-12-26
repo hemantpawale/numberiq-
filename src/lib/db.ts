@@ -591,6 +591,31 @@ function seedDefaults(db: DatabaseSync) {
     ts
   );
 
+  // Ensure existing DB rows stay hydrated from env vars across restarts/redeploys (never wipe saved DB keys)
+  if (envWay2ApiKey) {
+    const w2Row = db
+      .prepare("SELECT api_key_encrypted, is_enabled, demo_mode FROM provider_configurations WHERE provider_name = 'way2api'")
+      .get() as { api_key_encrypted: string | null; is_enabled: number; demo_mode: number } | undefined;
+    if (w2Row && !w2Row.api_key_encrypted) {
+      db.prepare(`
+        UPDATE provider_configurations
+        SET api_key_encrypted = ?, api_key_last4 = ?,
+            is_enabled = CASE WHEN ? = 1 THEN 1 ELSE is_enabled END,
+            demo_mode = CASE WHEN ? = 1 THEN 0 ELSE demo_mode END,
+            last_health_status = CASE WHEN ? = 1 THEN 'CONFIGURED' ELSE last_health_status END,
+            updated_at = ?
+        WHERE provider_name = 'way2api'
+      `).run(
+        envWay2ApiKeyEnc,
+        envWay2ApiLast4,
+        envWay2ApiLive ? 1 : 0,
+        envWay2ApiLive ? 1 : 0,
+        envWay2ApiLive ? 1 : 0,
+        ts
+      );
+    }
+  }
+
   // Safe non-destructive schema migration for Way2API & Bulk Retry columns
   const alterStatements = [
     "ALTER TABLE verification_results ADD COLUMN number_type TEXT NOT NULL DEFAULT 'Not Available'",

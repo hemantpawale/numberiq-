@@ -45,15 +45,31 @@ export async function GET() {
   >[];
 
   // Never expose raw encrypted secret or API key
-  const sanitized = rows.map((r) => ({
-    id: r.id,
-    providerName: r.provider_name,
-    apiType: r.api_type,
-    apiVersion: r.api_version,
-    baseUrl: r.base_url,
-    apiPath: r.api_path || "",
-    hasApiKey: Boolean(r.api_key_encrypted),
-    apiKeyMasked: r.api_key_last4 ? `••••••••••••${String(r.api_key_last4)}` : "Not Configured",
+  const sanitized = rows.map((r) => {
+    const pName = String(r.provider_name);
+    const envFallbackKey =
+      pName === "way2api"
+        ? (process.env.WAY2API_API_KEY || "").trim()
+        : pName === "datayuge"
+          ? (process.env.DATAYUGE_API_KEY || "").trim()
+          : "";
+    const hasDbKey = Boolean(r.api_key_encrypted);
+    const hasApiKey = hasDbKey || Boolean(envFallbackKey);
+    const masked = r.api_key_last4
+      ? `••••••••••••${String(r.api_key_last4)}`
+      : envFallbackKey
+        ? `••••••••••••${envFallbackKey.slice(-4)} (ENV)`
+        : "Not Configured";
+
+    return {
+      id: r.id,
+      providerName: r.provider_name,
+      apiType: r.api_type,
+      apiVersion: r.api_version,
+      baseUrl: r.base_url,
+      apiPath: r.api_path || "",
+      hasApiKey,
+      apiKeyMasked: masked,
     httpMethod: r.http_method,
     timeoutMs: r.timeout_ms,
     maxConcurrency: r.max_concurrency,
@@ -71,7 +87,8 @@ export async function GET() {
     lastHealthMessage: r.last_health_message,
     lastHealthCheckAt: r.last_health_check_at,
     updatedAt: r.updated_at,
-  }));
+  };
+  });
 
   return NextResponse.json({
     activeProvider,

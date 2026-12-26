@@ -85,10 +85,14 @@ export function getProviderConfigByName(providerName: ActiveProviderId): Provide
     } catch {
       apiKey = null;
     }
-  } else if (providerName === "datayuge" && process.env.DATAYUGE_API_KEY) {
-    apiKey = process.env.DATAYUGE_API_KEY;
-  } else if (providerName === "way2api" && process.env.WAY2API_API_KEY) {
-    apiKey = process.env.WAY2API_API_KEY;
+  }
+  // Always fall back to environment variables if DB key is missing or undecryptable after restart/key rotation
+  if (!apiKey) {
+    if (providerName === "datayuge" && process.env.DATAYUGE_API_KEY?.trim()) {
+      apiKey = process.env.DATAYUGE_API_KEY.trim();
+    } else if (providerName === "way2api" && process.env.WAY2API_API_KEY?.trim()) {
+      apiKey = process.env.WAY2API_API_KEY.trim();
+    }
   }
 
   return {
