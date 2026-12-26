@@ -172,14 +172,14 @@ export default function JobsPage() {
                       )}
                       {Number(j.failed_records || 0) > 0 && (
                         <Button
-                          variant="secondary"
+                          variant="danger"
                           size="sm"
                           loading={retryingJobId === id}
                           disabled={Boolean(retryingJobId)}
                           onClick={() => void handleRetryAllFailed(id, Number(j.failed_records || 0))}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          Retry ({Number(j.failed_records || 0)})
+                          Retry Failed ({Number(j.failed_records || 0)})
                         </Button>
                       )}
                     </div>
@@ -257,15 +257,15 @@ export default function JobsPage() {
                           )}
                           {Number(j.failed_records || 0) > 0 && (
                             <Button
-                              variant="secondary"
+                              variant="danger"
                               size="sm"
                               loading={retryingJobId === id}
                               disabled={Boolean(retryingJobId)}
                               onClick={() => void handleRetryAllFailed(id, Number(j.failed_records || 0))}
-                              title="Retry all failed records"
+                              title="Only failed records will be retried"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
-                              Retry ({Number(j.failed_records || 0)})
+                              Retry Failed ({Number(j.failed_records || 0)})
                             </Button>
                           )}
                           {["PROCESSING", "PAUSED", "QUEUED"].includes(String(j.status)) && (
@@ -297,7 +297,7 @@ export default function JobsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 {Number(detailData.job.failed_records || 0) > 0 && (
                   <Button
-                    variant="secondary"
+                    variant="danger"
                     size="sm"
                     loading={retryingJobId === selectedJobId}
                     disabled={Boolean(retryingJobId)}
@@ -309,7 +309,7 @@ export default function JobsPage() {
                     }
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Retry All Failed ({Number(detailData.job.failed_records || 0)})
+                    Retry Failed ({Number(detailData.job.failed_records || 0)})
                   </Button>
                 )}
                 <StatusDownloadMenu

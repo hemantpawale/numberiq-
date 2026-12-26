@@ -482,6 +482,33 @@ export default function BulkVerificationPage() {
             })}
           </div>
 
+          {/* Ultra-simple Retry Failed Banner (shown ONLY when failed records exist) */}
+          {liveProgress.failedRecords > 0 && (
+            <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-red-800 dark:text-red-200">
+                  {formatNumber(liveProgress.failedRecords)} failed record(s) found
+                </p>
+                <p className="text-xs text-red-700/90 dark:text-red-300/90 mt-0.5">
+                  Only failed records will be retried. Successful records will not be affected.
+                </p>
+              </div>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={bulkRetrying}
+                disabled={bulkRetrying}
+                onClick={() => void handleRetryAllFailed()}
+                className="shrink-0"
+              >
+                <RefreshCw className="w-4 h-4" />
+                {bulkRetrying
+                  ? "Retrying Failed…"
+                  : `Retry Failed (${formatNumber(liveProgress.failedRecords)})`}
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[var(--border-subtle)]">
             <StatusDownloadMenu
               jobId={liveProgress.jobId}
@@ -494,18 +521,6 @@ export default function BulkVerificationPage() {
                 duplicate: liveProgress.duplicateRecords,
               }}
             />
-            {liveProgress.failedRecords > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={bulkRetrying}
-                disabled={bulkRetrying}
-                onClick={() => setRetryConfirmOpen(true)}
-              >
-                <RefreshCw className="w-4 h-4" />
-                Retry All Failed ({formatNumber(liveProgress.failedRecords)})
-              </Button>
-            )}
             <Button
               variant="outline"
               size="sm"
