@@ -17,6 +17,7 @@ import {
   Copy,
   Check,
   AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import {
@@ -74,6 +75,7 @@ export default function HistoryPage() {
   const [customFormat, setCustomFormat] = useState<"XLSX" | "CSV">("XLSX");
   const [selectedRow, setSelectedRow] = useState<Record<string, unknown> | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [retryingFailed, setRetryingFailed] = useState(false);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -105,7 +107,7 @@ export default function HistoryPage() {
     },
   });
 
-  const { data: countsData } = useQuery({
+  const { data: countsData, refetch: refetchCounts } = useQuery({
     queryKey: ["history-export-counts", search, operator, status, mode, dateFrom, dateTo, selectedIds.length],
     queryFn: async () => {
       const res = await fetch("/api/history/export", {
@@ -136,6 +138,33 @@ export default function HistoryPage() {
     invalid: 0,
     duplicate: 0,
   }) as Record<string, number>;
+
+  const handleRetryFailed = async () => {
+    if (retryingFailed || (counts.failed || 0) === 0) return;
+    setRetryingFailed(true);
+    toast({
+      type: "info",
+      title: "Retry process started.",
+      message: `Retrying ${counts.failed} failed record(s). Successful records will not be affected.`,
+    });
+    try {
+      const res = await fetch("/api/history/retry", { method: "POST" });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ type: "error", title: d.error || "No failed records available to retry." });
+        return;
+      }
+      toast({
+        type: d.failedAgainCount === 0 ? "success" : "info",
+        title: `Retry completed: ${d.succeededCount} verified, ${d.failedAgainCount} still failed.`,
+      });
+      await Promise.all([refetch(), refetchCounts()]);
+    } catch {
+      toast({ type: "error", title: "Retry request failed. Please try again." });
+    } finally {
+      setRetryingFailed(false);
+    }
+  };
 
   const rows = (data?.rows || []) as Record<string, unknown>[];
   const pagination = data?.pagination || { page: 1, totalPages: 1, total: 0 };
@@ -277,6 +306,33 @@ export default function HistoryPage() {
             );
           })}
         </div>
+
+        {/* Ultra-simple Retry Failed Banner (shown ONLY when failed records exist) */}
+        {(counts.failed || 0) > 0 && (
+          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-red-800 dark:text-red-200">
+                {formatNumber(counts.failed || 0)} failed record(s) found
+              </p>
+              <p className="text-xs text-red-700/90 dark:text-red-300/90 mt-0.5">
+                Only failed records will be retried. Successful records will not be affected.
+              </p>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={retryingFailed}
+              disabled={retryingFailed}
+              onClick={() => void handleRetryFailed()}
+              className="shrink-0"
+            >
+              <RefreshCw className="w-4 h-4" />
+              {retryingFailed
+                ? "Retrying Failed…"
+                : `Retry Failed (${formatNumber(counts.failed || 0)})`}
+            </Button>
+          </div>
+        )}
 
         {/* Action Bar: Download Excel Dropdown + Direct Reset */}
         {hasPerm(PERMISSIONS.REPORTS_EXPORT) && (
