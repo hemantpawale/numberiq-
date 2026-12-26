@@ -20,7 +20,7 @@ const updateSchema = z.object({
   rateLimitPerMinute: z.number().int().min(1).max(5000),
   maxDailyRequests: z.number().int().min(1).max(1000000),
   maxMonthlyRequests: z.number().int().min(1).max(10000000),
-  retryLimit: z.number().int().min(0).max(10),
+  retryLimit: z.number().int().min(0).max(10000),
   cacheDurationHours: z.number().int().min(0).max(8760),
   estimatedCostPerReq: z.number().min(0).max(1000).optional(),
   isEnabled: z.boolean(),
